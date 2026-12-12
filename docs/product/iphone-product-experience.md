@@ -115,7 +115,10 @@ being searched the route catalog steps aside so the suggestions sit above the
 keyboard. Choosing the place that completes the origin/destination pair finds
 routes at once; there is no separate Find routes tap on that path.
 Entrance recommendation reuses the measured coordinate shown by the origin
-chip. If a measurement is still pending, the recommendation action shows that
+chip. A future-dated fix or one at least ten seconds old on delivery cannot
+settle that origin. Editing a selected place or choosing another route
+withdraws the pending search so its result cannot replace the new choice.
+If a measurement is still pending, the recommendation action shows that
 it is locating and continues automatically when the coordinate arrives; it
 does not start a second hidden location request. A denied or unavailable
 location exposes and focuses the manual origin before recommendation can
@@ -335,8 +338,9 @@ Siri and Shortcuts expose bounded drive actions: repeat the current direction,
 mute/unmute guidance, join the route where the "already on the expressway"
 control is offered, add/remove a lap, finish this lap, finish at the planned
 exit, take a break, resume, and end navigation.
-Each action uses the active App session and its existing guards. Ending guidance
-requires confirmation and rechecks that the same session is still active. It is
+A provider-guided drive also accepts repeat, mute, unmute and end through
+the same voice controls. Each action uses the active App session and its
+existing guards. Ending guidance requires confirmation and rechecks that the same session is still active. It is
 distinct from choosing an earlier exit. Siri reads repeat text through its own
 response rather than competing with the navigation audio session.
 

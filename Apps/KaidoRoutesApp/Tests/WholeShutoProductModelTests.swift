@@ -3324,6 +3324,32 @@ final class WholeShutoProductModelTests: XCTestCase {
       "Lap change unavailable")
   }
 
+  func testRejoiningAccessLegCancelsPendingReroute() async throws {
+    let resolver = WholeShutoGatedSurfaceRouteResolver()
+    await resolver.release()
+    let model = try await speechRecoveryModel(output: SpeechRecoveryAppOutput(), resolver: resolver)
+    defer { model.reset() }
+    let route = try XCTUnwrap(model.accessRoute)
+    let start = try XCTUnwrap(route.coordinates.first)
+    let end = try XCTUnwrap(route.coordinates.last)
+    let on = ShutoCoordinate(
+      latitude: (start.latitude + end.latitude) / 2, longitude: (start.longitude + end.longitude) / 2)
+    let off = ShutoCoordinate(latitude: on.latitude + 0.001, longitude: on.longitude)
+    await resolver.hold()
+    for (i, coordinate) in [on, off, off].enumerated() {
+      await model.consumeLiveObservationForTesting(
+        Self.liveLocationEnvelope(id: "access.\(i)", coordinate: coordinate, atMilliseconds: (i + 1) * 1_000))
+    }
+    XCTAssertTrue(model.isReroutingSurfaceRoute)
+    await model.consumeLiveObservationForTesting(
+      Self.liveLocationEnvelope(id: "rejoined", coordinate: on, atMilliseconds: 4_000))
+    XCTAssertFalse(model.isReroutingSurfaceRoute)
+    await resolver.release()
+    XCTAssertEqual(model.accessRoute, route)
+    XCTAssertEqual(model.progressFraction, 0.5, accuracy: 0.01)
+    XCTAssertEqual(model.liveLocationState, .available)
+  }
+
   func testLiveSurfaceAccessReroutesAfterTwoConsecutiveOffRouteFixes()
     async throws
   {
@@ -8451,6 +8477,8 @@ private final class WholeShutoRecordingSpeechOutput:
 private actor WholeShutoGatedSurfaceRouteResolver: WholeShutoSurfaceRouteResolving {
   private var isReleased = false
   private var pending: [CheckedContinuation<Void, Never>] = []
+
+  func hold() { isReleased = false }
 
   func release() {
     isReleased = true

@@ -1012,12 +1012,13 @@ every branch leaving the plan until it is 125 m — the widest candidate radius
 plus the widest ambiguity allowance — from every route edge, so a branch
 running beside the plan stays a candidate instead of leaving only the planned
 edge to match. A deviation needs two consecutive fixes, no more than three
-seconds apart, that the matcher places within twice the fix's accuracy on a
-reachable off-plan edge, or on a traversal of the plan more than the
-longitudinal window behind admitted progress, and that lie farther than three
-times the fix's allowance from every road of the plan from that window on and
-from the road its exit leads onto. A fix beyond every corridor road continues
-a run that names a road. It starts one from the off-plan road the matcher
+seconds apart. Each fix must lie within three accuracy radii of a reachable
+off-plan edge or a traversal more than the longitudinal window behind admitted
+progress. It must also lie more than four radii from every remaining road in
+that window or ahead, including the road the exit leads onto. The radius is
+the reported horizontal accuracy with a 5 m floor. The wider separation
+accounts for correlated drift when the receiver understates its error.
+A fix beyond every corridor road continues a run that names a road. It starts one from the off-plan road the matcher
 placed the car on in the last 30 s once 100 m from every road of the plan it
 can be on, or by itself once farther from all of them than twice its
 accuracy plus 120 m, and never nearer than 125 m: a car gone on past where
@@ -2681,6 +2682,14 @@ no `RoutePlan`, no `KaidoProductRelease`, no `KaidoLiveJourneyAdmission`, no
 `ForegroundNavigationLocationSource` the released runtime uses directly, with
 background updates only while the driver-started drive runs, and speaks
 through its own `GuidanceSpeechCoordinator` keyed by a per-drive identity.
+Permission loss or a permanent location error stops background updates,
+pending reroutes and speech. Reauthorizing waits for a fresh position.
+Choosing a saved route ends the provider drive before opening parked review.
+Both provider drives and Kaido surface legs discard pending reroutes when
+the car rejoins. A provider reroute can replace the route only with one of
+the same road kind. Otherwise the screen reports the missing route and
+guidance waits for rejoining or the next eligible recalculation.
+
 It shares the surface-leg rules: step progress by step distance
 (`WholeShutoSurfaceRoute.stepProgress`), a 30-100 m corridor that accuracy
 only widens, two off-route fixes before rerouting, a 15 s reroute cooldown,

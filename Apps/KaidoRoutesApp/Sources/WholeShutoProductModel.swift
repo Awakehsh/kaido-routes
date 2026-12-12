@@ -688,7 +688,8 @@ final class WholeShutoProductModel: ObservableObject {
   @Published private(set) var liveLocationIssueCode: String?
   @Published private(set) var failureCode: String?
   @Published private(set) var checkpointIssueCode: String?
-  @Published private(set) var isPlanning = false
+  @Published private var planningTask: Task<Void, Never>?
+  var isPlanning: Bool { planningTask != nil }
   @Published private(set) var isUpdatingSurfaceRoute = false
   @Published private(set) var isReroutingSurfaceRoute = false
   @Published private(set) var isPreparingLiveNavigation = false
@@ -1577,6 +1578,9 @@ final class WholeShutoProductModel: ObservableObject {
     let route = resolved.route
 
     if phase != .planning { reset() }
+    if providerDrive != nil { finishProviderDrive() }
+    cancelJourneyPlanning()
+    destinationRouteChoice = nil
     cancelSurfaceRouteResolution()
     clearRouteChoiceEvaluation()
     clearCustomRouteSelection()
@@ -2986,6 +2990,7 @@ final class WholeShutoProductModel: ObservableObject {
 
   func selectDestinationPreview(_ place: WholeShutoPlace) {
     guard phase == .planning else { return }
+    cancelJourneyPlanning()
     destination = place
     destinationQuery = place.title
     selectedDestinationTitle = place.title
@@ -2996,6 +3001,7 @@ final class WholeShutoProductModel: ObservableObject {
 
   func selectOriginPreview(_ place: WholeShutoPlace) {
     guard phase == .planning else { return }
+    cancelJourneyPlanning()
     origin = place
     originQuery = place.title
     selectedOriginTitle = place.title
@@ -3037,6 +3043,7 @@ final class WholeShutoProductModel: ObservableObject {
 
   func clearDestinationPreview() {
     guard phase == .planning else { return }
+    cancelJourneyPlanning()
     destinationRouteChoice = nil
     destination = nil
     selectedDestinationTitle = nil
@@ -3044,6 +3051,7 @@ final class WholeShutoProductModel: ObservableObject {
 
   func clearOriginPreview() {
     guard phase == .planning else { return }
+    cancelJourneyPlanning()
     selectedOriginTitle = nil
     if !usesCurrentLocationOrigin {
       origin = nil
@@ -3255,23 +3263,29 @@ final class WholeShutoProductModel: ObservableObject {
     }
   #endif
 
+  private func cancelJourneyPlanning() {
+    planningTask?.cancel()
+    planningTask = nil
+  }
+
   func planJourney() {
-    guard !isPlanning else { return }
+    guard phase == .planning, providerDrive == nil, !isPlanning else { return }
     journeyEnding = .destination
     destinationRouteChoice = nil
     cancelSurfaceRouteResolution()
     clearRouteChoiceEvaluation()
     accessRoute = nil
     egressRoute = nil
-    isPlanning = true
     failureCode = nil
-    Task {
-      defer { isPlanning = false }
+    planningTask = Task {
+      defer { if !Task.isCancelled { planningTask = nil } }
       do {
         let resolvedOrigin = try await resolveOrigin()
+        try Task.checkCancellation()
         let resolvedDestination = try await resolveDestination(
           near: resolvedOrigin.coordinate
         )
+        try Task.checkCancellation()
         let isParkingDestination = resolvedDestination.parkingAreaID != nil
         let resolver = surfaceRouteResolver
         let providerRoutesTask = Task {
@@ -3298,6 +3312,7 @@ final class WholeShutoProductModel: ObservableObject {
         )
         }
         let providerRoutes = await providerRoutesTask.value
+        try Task.checkCancellation()
         guard !routes.isEmpty || !providerRoutes.isEmpty else {
           throw WholeShutoProductError.noExpresswayRoute
         }
@@ -3314,6 +3329,7 @@ final class WholeShutoProductModel: ObservableObject {
         }
         enterKaidoReview(evaluation: evaluation, origin: resolvedOrigin, destination: resolvedDestination)
       } catch {
+        guard !Task.isCancelled else { return }
         failureCode = Self.failureCode(error)
       }
     }
@@ -3472,6 +3488,7 @@ final class WholeShutoProductModel: ObservableObject {
 
   func selectCircuit(_ circuit: ShutoCircuitDefinition) {
     guard phase == .planning else { return }
+    cancelJourneyPlanning()
     selectedCircuit = circuit
     journeyEnding = circuit.defaultDestinationParkingAreaID != nil ? .destination : (circuit.kind == .loop ? .returnToOrigin : .exit)
     circuitLaps = 1
@@ -3808,6 +3825,7 @@ final class WholeShutoProductModel: ObservableObject {
   }
 
   func prepareCustomRouteDraft() {
+    cancelJourneyPlanning()
     switch phase {
     case .review:
       guard let route = selectedRoute else { return }
@@ -5267,6 +5285,8 @@ final class WholeShutoProductModel: ObservableObject {
       }
       return false
     }
+    // An on-route fix supersedes a pending reroute from the old position.
+    if isReroutingSurfaceRoute { cancelSurfaceReroute() }
     consecutiveSurfaceOffRouteObservations = 0
     progressFraction = max(
       progressFraction,
@@ -5589,6 +5609,8 @@ final class WholeShutoProductModel: ObservableObject {
   }
 
   func reset() {
+    cancelJourneyPlanning()
+    destinationRouteChoice = nil
     finishDriveRecord(arrived: false)
     stopForegroundLiveLocationController()
     driveRecord = WholeShutoDriveRecord()

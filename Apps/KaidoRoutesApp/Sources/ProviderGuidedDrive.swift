@@ -54,14 +54,16 @@ struct DestinationRouteChoice: Equatable {
 @MainActor
 final class ProviderGuidedDriveModel: ObservableObject {
   enum Phase: Equatable { case driving, arrived }
+  enum Tracking { case awaitingPermission, running, denied, failed, stopped }
 
   @Published private(set) var phase: Phase = .driving
   @Published private(set) var route: WholeShutoSurfaceRoute
   @Published private(set) var progressFraction = 0.0
   @Published private(set) var currentCoordinate: ShutoCoordinate?
   @Published private(set) var isOffRoute = false
-  @Published private(set) var isRerouting = false
-  @Published private(set) var isLocationDenied = false
+  @Published private var rerouteTask: Task<Void, Never>?
+  var isRerouting: Bool { rerouteTask != nil }
+  @Published private(set) var tracking: Tracking = .awaitingPermission
   @Published private(set) var isPositionStale = false
 
   let destination: WholeShutoPlace
@@ -117,7 +119,16 @@ final class ProviderGuidedDriveModel: ObservableObject {
   }
 
   var stepProgress: WholeShutoSurfaceStepProgress? {
-    route.stepProgress(atFraction: progressFraction)
+    guard tracking == .running, !isPositionStale, !isOffRoute else { return nil }
+    return route.stepProgress(atFraction: progressFraction)
+  }
+
+  var currentInstructionForRepeat: String? {
+    guard let speech, speech.mode != .muted, let progress = stepProgress,
+      let command = stepCommand(at: progress.index, in: progress),
+      speech.startedIdentities.contains(command.identity)
+    else { return nil }
+    return command.synthesisText
   }
 
   var remainingMeters: Double {
@@ -130,34 +141,28 @@ final class ProviderGuidedDriveModel: ObservableObject {
 
   func start() {
     source.delegate = self
-    lastFixAt = now()
-    switch source.authorizationStatus {
-    case .notDetermined:
+    if source.authorizationStatus == .notDetermined {
       source.requestWhenInUseAuthorization()
-    case .denied, .restricted:
-      isLocationDenied = true
-    default:
-      beginUpdating()
-    }
-    scheduleStepSpeech(forceCurrentStep: true)
-    freshnessTask = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(1))
-        self?.evaluateFixFreshness()
-      }
+    } else {
+      foregroundNavigationLocationSourceDidChangeAuthorization(source)
     }
   }
 
   func end() {
-    stopTracking()
+    stopTracking(.stopped)
     speech?.stop()
   }
 
-  private func stopTracking() {
+  private func stopTracking(_ state: Tracking) {
+    tracking = state
+    if state == .stopped { source.delegate = nil }
+    consecutiveOffRouteObservations = 0
+    cancelReroute()
     freshnessTask?.cancel()
     freshnessTask = nil
     source.setBackgroundNavigationEnabled(false)
     source.stopUpdatingLocation()
+    speech?.invalidateGuidance()
   }
 
   func setSpeechMode(_ mode: GuidanceSpeechMode) {
@@ -169,7 +174,7 @@ final class ProviderGuidedDriveModel: ObservableObject {
     horizontalAccuracyMeters: Double,
     at timestamp: Date
   ) {
-    guard phase == .driving else { return }
+    guard phase == .driving, tracking == .running else { return }
     currentCoordinate = coordinate
     lastFixAt = timestamp
     isPositionStale = false
@@ -189,7 +194,10 @@ final class ProviderGuidedDriveModel: ObservableObject {
       return
     }
     consecutiveOffRouteObservations = 0
-    isOffRoute = false
+    if isOffRoute {
+      cancelReroute()
+      isOffRoute = false
+    }
     progressFraction = max(progressFraction, measurement.fractionAlongRoute)
     if progressFraction >= 0.995, let end = route.coordinates.last,
       WholeShutoProductModel.distance(coordinate, end)
@@ -206,9 +214,26 @@ final class ProviderGuidedDriveModel: ObservableObject {
   }
 
   private func beginUpdating() {
-    isLocationDenied = false
+    guard tracking != .running else { return }
+    let firstStart = tracking == .awaitingPermission
+    tracking = .running
+    lastFixAt = now()
+    isPositionStale = !firstStart
+    freshnessTask = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled, let self else { return }
+        self.evaluateFixFreshness()
+      }
+    }
     source.setBackgroundNavigationEnabled(true)
     source.startUpdatingLocation()
+    if firstStart { scheduleStepSpeech(forceCurrentStep: true) }
+  }
+
+  private func cancelReroute() {
+    rerouteTask?.cancel()
+    rerouteTask = nil
   }
 
   private func noteOffRoute(at coordinate: ShutoCoordinate, timestamp: Date) {
@@ -220,16 +245,14 @@ final class ProviderGuidedDriveModel: ObservableObject {
     guard !isRerouting,
       lastRerouteAt.map({ timestamp.timeIntervalSince($0) >= Self.rerouteCooldownSeconds }) ?? true
     else { return }
-    isRerouting = true
     lastRerouteAt = timestamp
     let roadKind = route.hasHighways
-    Task { [weak self] in
-      guard let self else { return }
-      let routes = await self.resolver.providerRoutes(
-        from: coordinate, to: self.destination.coordinate)
-      self.isRerouting = false
-      guard self.phase == .driving,
-        let replacement = routes.first(where: { $0.hasHighways == roadKind }) ?? routes.first
+    rerouteTask = Task { [weak self, resolver, destination] in
+      let routes = await resolver.providerRoutes(from: coordinate, to: destination.coordinate)
+      guard !Task.isCancelled, let self else { return }
+      self.rerouteTask = nil
+      guard !self.isPositionStale,
+        let replacement = routes.first(where: { $0.hasHighways == roadKind })
       else { return }
       self.route = replacement
       self.progressFraction = 0
@@ -245,15 +268,19 @@ final class ProviderGuidedDriveModel: ObservableObject {
     phase = .arrived
     progressFraction = 1
     // Speech outlives tracking so the arrival is still said; Done ends it.
-    stopTracking()
+    stopTracking(.stopped)
     announce(.nearDestination)
   }
 
   func evaluateFixFreshness() {
-    guard phase == .driving, !isLocationDenied, let lastFixAt else { return }
+    guard tracking == .running, let lastFixAt else { return }
     let current = now()
     guard current.timeIntervalSince(lastFixAt) >= Self.staleFixSeconds else { return }
-    isPositionStale = true
+    if !isPositionStale {
+      isPositionStale = true
+      cancelReroute()
+      speech?.invalidateGuidance()
+    }
     guard lastPositionNoticeAt.map({ current.timeIntervalSince($0) >= Self.positionNoticeCooldownSeconds })
         ?? true
     else { return }
@@ -309,14 +336,14 @@ extension ProviderGuidedDriveModel: ForegroundNavigationLocationSourceDelegate {
   func foregroundNavigationLocationSourceDidChangeAuthorization(
     _ source: any ForegroundNavigationLocationSource
   ) {
+    guard tracking != .stopped else { return }
     switch source.authorizationStatus {
     case .authorizedWhenInUse, .authorizedAlways:
-      guard phase == .driving else { return }
       beginUpdating()
     case .denied, .restricted:
-      isLocationDenied = true
+      stopTracking(.denied)
     default:
-      break
+      if tracking == .running { stopTracking(.denied) }
     }
   }
 
@@ -330,7 +357,7 @@ extension ProviderGuidedDriveModel: ForegroundNavigationLocationSourceDelegate {
     // was; drop it and let the freshness check own the gap.
     for location in locations
     where location.horizontalAccuracy >= 0
-      && receivedAt.timeIntervalSince(location.timestamp) < Self.staleFixSeconds
+      && (0..<Self.staleFixSeconds).contains(receivedAt.timeIntervalSince(location.timestamp))
     {
       observe(
         ShutoCoordinate(
@@ -345,6 +372,7 @@ extension ProviderGuidedDriveModel: ForegroundNavigationLocationSourceDelegate {
     didFailWithCode code: String,
     isTransient: Bool
   ) {
-    // A failed fix is a missing fix: the freshness check owns the notice.
+    guard !isTransient, tracking == .running else { return }
+    stopTracking(.failed)
   }
 }

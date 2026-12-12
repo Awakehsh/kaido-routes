@@ -50,7 +50,7 @@ struct DestinationRouteChoicePanel: View {
     VStack(alignment: .leading, spacing: 3) {
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         if let seconds = option.travelSeconds {
-          Text("\(Int((seconds / 60).rounded()))")
+          Text("\(Int((seconds / 60).rounded(.up)))")
             .font(.system(size: selected ? 26 : 22, weight: .heavy))
           Text(copy.resolve(japanese: "分", simplifiedChinese: "分钟", english: "min"))
             .font(.caption)
@@ -167,6 +167,29 @@ struct ProviderGuidedDriveView: View {
     .accessibilityIdentifier("provider-drive")
   }
 
+  private var guidanceStatus: String? {
+    switch drive.tracking {
+    case .denied:
+      return copy.resolve(japanese: "位置情報を許可してください", simplifiedChinese: "请在设置中允许定位", english: "Allow location in Settings")
+    case .failed:
+      return copy.resolve(japanese: "位置情報を取得できません", simplifiedChinese: "无法获取位置，请重新开始导航", english: "Location unavailable. Restart guidance.")
+    case .awaitingPermission:
+      return copy.resolve(japanese: "位置情報の許可待ち", simplifiedChinese: "等待定位授权", english: "Waiting for location permission")
+    case .running, .stopped:
+      break
+    }
+    if drive.isPositionStale {
+      return copy.resolve(japanese: "位置不確か · 自動再取得中", simplifiedChinese: "定位弱 · 正在自动重新定位", english: "Weak position · reacquiring")
+    }
+    if drive.isRerouting {
+      return copy.resolve(japanese: "ルートを再検索中", simplifiedChinese: "正在重新规划", english: "Rerouting")
+    }
+    if drive.isOffRoute {
+      return copy.resolve(japanese: "同じ道路種別のルートが見つかりません", simplifiedChinese: "暂无同类道路路线", english: "No route of the same road type available")
+    }
+    return nil
+  }
+
   private var header: some View {
     HStack(spacing: 14) {
       let instruction = drive.stepProgress.map {
@@ -175,16 +198,17 @@ struct ProviderGuidedDriveView: View {
         ).text
       }
       let maneuver = drive.stepProgress.map { SurfaceManeuver.from(instruction: $0.step.instruction) } ?? .unknown
-      Image(systemName: maneuver.symbol)
+      Image(systemName: guidanceStatus == nil ? maneuver.symbol : "exclamationmark.triangle")
         .font(.system(size: 34, weight: .bold))
         .foregroundStyle(KaidoInk.surface)
         .frame(width: 72, height: 72)
         .background(KaidoInk.accentWarm)
         .clipShape(RoundedRectangle(cornerRadius: 12))
       VStack(alignment: .leading, spacing: 2) {
-        if drive.isRerouting || drive.isOffRoute {
-          Text(copy.resolve(japanese: "ルートを再検索中", simplifiedChinese: "正在重新规划", english: "Rerouting"))
+        if let guidanceStatus {
+          Text(guidanceStatus)
             .font(.title3.weight(.bold))
+            .accessibilityIdentifier(drive.isPositionStale ? "provider-drive-position-stale" : "provider-drive-status")
         } else {
           if let remaining = drive.stepProgress?.remainingMeters {
             Text(Self.distanceLabel(remaining))
@@ -244,22 +268,6 @@ struct ProviderGuidedDriveView: View {
         .accessibilityIdentifier("provider-drive-arrived")
         finishButton(title: copy.resolve(japanese: "完了", simplifiedChinese: "完成", english: "Done"))
       } else {
-        if drive.isLocationDenied {
-          Text(copy.resolve(
-            japanese: "位置情報がオフです。設定で許可してください",
-            simplifiedChinese: "定位已关闭，请在设置中允许",
-            english: "Location is off. Allow it in Settings"))
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(KaidoInk.accentClay)
-        } else if drive.isPositionStale {
-          Text(copy.resolve(
-            japanese: "位置不確か · 自動再取得中",
-            simplifiedChinese: "定位弱 · 正在自动重新定位",
-            english: "Weak position · reacquiring"))
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(KaidoInk.accentClay)
-            .accessibilityIdentifier("provider-drive-position-stale")
-        }
         HStack(alignment: .firstTextBaseline) {
           VStack(alignment: .leading, spacing: 2) {
             Text(arrivalTimeText)

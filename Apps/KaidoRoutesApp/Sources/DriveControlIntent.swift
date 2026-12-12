@@ -43,8 +43,9 @@ struct DriveControlIntent: AppIntent {
     guard let model = ActiveDriveControl.model else {
       return .result(dialog: "Open Kaido Routes to select or resume a route.")
     }
+    let provider = model.providerDrive
     if action == .resume {
-      if model.isLiveDrive && model.isPlaying {
+      if model.isLiveDrive && model.isPlaying || provider?.phase == .driving {
         return .result(dialog: "Navigation is already running.")
       }
       if await model.resumeLiveJourney() {
@@ -55,12 +56,12 @@ struct DriveControlIntent: AppIntent {
       }
       return .result(dialog: "There is no navigation session ready to resume.")
     }
-    guard model.isLiveDrive, model.phase != .completed else {
+    guard (model.isLiveDrive && model.phase != .completed) || provider?.phase == .driving else {
       return .result(dialog: "There is no active navigation session.")
     }
     switch action {
     case .repeatDirection:
-      guard let text = model.currentInstructionForRepeat else {
+      guard let text = provider?.currentInstructionForRepeat ?? model.currentInstructionForRepeat else {
         return .result(dialog: "No current direction is ready to repeat.")
       }
       // Siri reads the validated current text itself rather than competing
@@ -108,7 +109,13 @@ struct DriveControlIntent: AppIntent {
       let sessionIdentity = model.liveSessionIdentity
       let routePlan = model.selectedRoute?.routePlan
       try await requestConfirmation(dialog: "End navigation? Route guidance will stop.")
-      guard ActiveDriveControl.model === model, model.isLiveDrive,
+      if let provider, ActiveDriveControl.model === model, model.providerDrive === provider,
+        provider.phase == .driving
+      {
+        model.finishProviderDrive()
+        return .result(dialog: "Navigation ended.")
+      }
+      guard provider == nil, ActiveDriveControl.model === model, model.isLiveDrive,
         model.liveSessionIdentity == sessionIdentity,
         model.selectedRoute?.routePlan == routePlan
       else {

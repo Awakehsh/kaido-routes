@@ -123,14 +123,16 @@ final class WholeShutoPlanningLocationController:
     didUpdateLocations locations: [CLLocation]
   ) {
     guard previewState == nil else { return }
+    let now = Date()
     guard
       let location = locations.last(where: {
-        $0.horizontalAccuracy >= 0
+        (0..<10).contains(now.timeIntervalSince($0.timestamp))
+          && $0.horizontalAccuracy >= 0
           && $0.coordinate.latitude.isFinite
           && $0.coordinate.longitude.isFinite
       })
     else {
-      state = .unavailable
+      // A cached first fix must not end the locating window.
       return
     }
     snapshot = WholeShutoPlanningLocationSnapshot(

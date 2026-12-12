@@ -117,7 +117,7 @@ The product distinguishes what is known from what is still unconfirmed:
   the plan is visible instead of being mistaken for it. Two consecutive fixes
   on such a branch — or on a traversal of the plan the car has already driven
   past, as when it misses the exit of a loop — each clear of every road of the
-  plan it can still be on by three times the error its accuracy allows, end
+  plan it can still be on by four times the reported accuracy (5 m floor), end
   strict-route navigation: the car follows a released detour if one exists,
   otherwise the route is interrupted and only an admitted fix on a later
   occurrence of the same plan resumes it. No U-turn, reversal or nearby exit

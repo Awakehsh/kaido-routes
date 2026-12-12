@@ -850,24 +850,18 @@ public actor NavigationSession {
       // Two segments of the same off-plan road equally near the fix.
       return
     } else {
-      let clearance = 3 * max(5, observation.horizontalAccuracyMeters)
+      let accuracy = max(5, observation.horizontalAccuracyMeters)
       guard let directedEdgeID = estimate.directedEdgeID,
         let distance = estimate.distanceMeters,
-        distance <= clearance,
+        distance <= 3 * accuracy,
         (isOnReachableOffPlanEdge && !isOnActiveRecoveryPath(directedEdgeID))
           || !onlyOnReachableBranches
             && (isBehindProgress(estimate)
               || isOnRoadLeftAtLastChoice(estimate, observation: observation)),
-        // Off the plan by its clearance is no evidence for a road a few
-        // metres beside it: a receiver reporting half its error clears 3×
-        // that error routinely. The fix must also lie nearer the road it is
-        // matched to than any road of the plan, by more than its error.
-        isClearOfRemainingPlan(
-          edgeDistancesMeters,
-          clearanceMeters: max(
-            clearance, distance + max(5, observation.horizontalAccuracyMeters)
-          )
-        ),
+        // The receiver can report half its true error. Correlated drift can
+        // place consecutive fixes on a parallel road more than three reported
+        // radii away. Require two true error radii of separation from the plan.
+        isClearOfRemainingPlan(edgeDistancesMeters, clearanceMeters: 4 * accuracy),
         // A fix scattered onto a road beside the plan or across it, even the
         // opposite carriageway, is matched there while the car drives on: a
         // reachable road is evidence only while the course runs along it. A

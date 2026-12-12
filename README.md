@@ -26,9 +26,9 @@ before trusting any guidance this product gives.
 
 ## What it does
 
-- Opens on the whole Shuto network — all 26 current official route entries,
-  directional IC facilities, JCTs, and PAs — not a sample route or an internal
-  workbench.
+- Opens on a directional route preview over the Shuto network. Swipe to
+  preview another experience or collapse the panel to explore the full network
+  of 26 route entries, directional IC facilities, JCTs, and PAs.
 - Leads with a named route-experience catalog: the C1 inner and outer loops,
   the C2 inner loop closed by the Bayshore Route, the Bayshore westbound run
   that leaves the Bayshore at Daikoku to finish inside Daikoku PA,

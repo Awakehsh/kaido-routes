@@ -107,7 +107,10 @@ The product distinguishes what is known from what is still unconfirmed:
   on the device. Live admission and replay do not grant
   tunnel, field, acoustic, or CarPlay qualification. Tunnel coasting is an
   explicitly low-confidence presentation aid, not dead-reckoning authority;
-  spoken expressway guidance still covers reviewed junction movements only.
+  maneuver speech still covers reviewed junction movements only. Full
+  speech can announce the next planned junction between decisions and the
+  approach to a long tunnel. During a prolonged tunnel hold, reminders
+  describe the lack of a position and never name a turn to take.
 - On the expressway, route progress and spoken guidance move only on a fix the
   navigation session admits. A fix is not admitted while a road the car could
   have turned onto — a branch leaving the route at or after the last point the
@@ -130,7 +133,10 @@ The product distinguishes what is known from what is still unconfirmed:
   a ramp alongside the mainline before it separates — admitted progress pauses
   until they separate (up to about 60 seconds in replay). The position and
   heading hold; after 5 seconds the marker takes its estimated appearance,
-  with no text and no voice. The drive is called weak only after 10 seconds
+  without triggering a position-loss announcement. If the drawn position
+  passes a decision before admission, the banner waits for confirmation
+  instead of continuing to display a zero-distance turn. The drive is called
+  weak only after 10 seconds
   without a fix the matcher can place on any corridor road, or, once the
   route is interrupted and the car may be off the corridor, without any fresh
   fix. One reviewed cue cannot be

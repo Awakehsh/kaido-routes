@@ -23,7 +23,7 @@ enum WholeShutoJourneyPhase:
 }
 
 enum WholeShutoJourneyNotice: String {
-  case started, enteredExpressway, positionLost, positionRecovered
+  case started, enteredExpressway, positionLost, positionRecovered, awaitingTunnelFix
   case rerouting, rejoined, exiting, resting, resumed, arrived, lapNotAdded
   case nearDestination, leftRouteRerouting, leftRouteEnded
   case passedPlannedExit, offGuidedRoute
@@ -41,6 +41,12 @@ enum WholeShutoJourneyNotice: String {
       words = (
         "位置情報が不確かです。自動で再取得しています。", "定位暂不稳定，正在自动恢复。",
         "Position is uncertain. Reacquiring automatically."
+      )
+    case .awaitingTunnelFix:
+      words = (
+        "位置を確認できません。案内標識に従ってください。",
+        "仍无法确认位置，请以现场路牌为准。",
+        "Position still uncertain. Follow the road signs."
       )
     case .positionRecovered: words = ("位置情報が復帰しました。", "定位已恢复。", "Position restored.")
     case .rerouting: words = ("ルートを再確認しています。", "正在重新确认路线。", "Rechecking the route.")
@@ -637,6 +643,7 @@ final class WholeShutoProductModel: ObservableObject {
   @Published private(set) var circuitEntranceCandidates: [ShutoNetworkDatabase.Facility] = []
   @Published private(set) var circuitEntryFacilityID: String?
   @Published private(set) var circuitExitFacilityID: String?
+  @Published private(set) var circuitPairingCoordinates: [ShutoCoordinate] = []
   @Published private(set) var circuitPairingBand: ShutoTariffBand?
   @Published private(set) var circuitEntranceDistanceMeters: Double?
   @Published private(set) var circuitEntranceWasOverridden = false
@@ -719,6 +726,7 @@ final class WholeShutoProductModel: ObservableObject {
   static let speechModeDefaultsKey = "app.kaidoroutes.guidance.mode"
   @Published private(set) var tunnelEstimatedProgressFraction: Double?
   @Published private(set) var tunnelEstimateUncertaintyMeters: Double?
+  @Published private(set) var tunnelEstimateAtLimit = false
   /// Fresh expressway fixes keep arriving but none has been drawn for a few
   /// seconds, so the marker stands where the car was last placed. Only
   /// the marker's appearance reads this: the fixes are not stale, so no text
@@ -746,6 +754,7 @@ final class WholeShutoProductModel: ObservableObject {
   private var surfaceRerouteTask: Task<Void, Never>?
   private var surfaceRerouteRequestID: UUID?
   private var consecutiveSurfaceOffRouteObservations = 0
+  private var rerouteSpeech = SurfaceRerouteSpeech()
   private var consecutivePastEntranceObservations = 0
   private var lastSurfaceRerouteAttemptAtMilliseconds: Int?
   private var liveAdmissionTask: Task<Void, Never>?
@@ -806,6 +815,7 @@ final class WholeShutoProductModel: ObservableObject {
   static let entranceAnnouncementRepeatMilliseconds = 10_000
   private var surfaceSpeechGeneration = 0
   private var noticeSequence = 0
+  private var lastSpeechAtMilliseconds: Int?
   private var recoveryNotices = WholeShutoRecoveryNotices()
   private var pendingNotice: GuidanceSpeechCommand?
   private var positionLossAnnounced = false
@@ -861,6 +871,8 @@ final class WholeShutoProductModel: ObservableObject {
   /// A second loss inside this window stays silent, and so does its recovery.
   static let positionLossAnnouncementCooldownMilliseconds = 60_000
   static let tunnelEstimateRefreshMilliseconds = 1_000
+  static let tunnelReminderIntervalMilliseconds = 180_000
+  private var lastTunnelReminderAtMilliseconds: Int?
   static let liveCheckpointPersistenceIntervalMilliseconds = 5_000
   static let surfaceRerouteRequiredOffRouteObservations = 2
   static let surfaceRerouteCooldownMilliseconds = 15_000
@@ -1063,6 +1075,7 @@ final class WholeShutoProductModel: ObservableObject {
         )
       }
       previews[circuit.circuitID] = WholeShutoCircuitPreview(
+        coordinates: route.coordinates,
         points: sampled, distanceMeters: route.distanceMeters,
         junctionCount: ShutoJunctionGuidanceCompiler.compile(
           database: database, route: route,
@@ -1992,7 +2005,38 @@ final class WholeShutoProductModel: ObservableObject {
     return prompt
   }
 
+  // Beside a fork the drawable position can cross the decision before the
+  // matcher can admit the outgoing road. Never promote that to a completed
+  // movement or let a previous command count down against the new road.
+  var isConfirmingJunction: Bool {
+    guard phase == .expressway, runtimeJourneyPhase == .strictRoute,
+      let route = selectedRoute, let admittedProgress
+    else { return false }
+    let drawnMeters = progressFraction * route.distanceMeters
+    if let frame = projectedJunctionPrompt,
+      frame.progressFraction * route.distanceMeters <= drawnMeters + 0.5
+    {
+      return true
+    }
+    guard drawnMeters > admittedProgress.distanceAlongRouteMeters else { return false }
+    return junctionPrompts.contains {
+      let meters = $0.progressFraction * route.distanceMeters
+      return meters > admittedProgress.distanceAlongRouteMeters && meters <= drawnMeters + 0.5
+    }
+  }
+
+  var pendingBranchPlan: WholeShutoJunctionPrompt? {
+    guard isConfirmingJunction else { return nil }
+    if let projectedJunctionPrompt { return projectedJunctionPrompt }
+    guard let admittedProgress else { return nil }
+    return junctionPrompts.first { $0.progressFraction > admittedProgress.routeProgressFraction }
+  }
+
   var activeJunctionPrompt: WholeShutoJunctionPrompt? {
+    isConfirmingJunction ? nil : projectedJunctionPrompt
+  }
+
+  private var projectedJunctionPrompt: WholeShutoJunctionPrompt? {
     guard phase == .expressway else { return nil }
     if isStaticJunctionPreview {
       // The preview is staged at one exact reviewed movement. Denser
@@ -2020,13 +2064,21 @@ final class WholeShutoProductModel: ObservableObject {
     return speechCoordinator?.completedIdentities.contains { $0.promptID == promptID } == true
   }
 
+  /// Both maps may show a bounded estimate. Only matched progress drives
+  /// instructions, lap changes, checkpoint identity, or completion.
+  var displayedRouteFraction: Double {
+    phase == .expressway ? tunnelEstimatedProgressFraction ?? progressFraction : progressFraction
+  }
+
   var hasCurrentGuidancePosition: Bool {
+    if isConfirmingJunction { return false }
     guard isLiveDrive else { return true }
     switch positionState {
     case .surfacePreview, .boundaryTransition, .networkPreview, .completed:
       return true
     case .tunnelEstimated:
-      return liveLocationState == .available
+      return liveLocationState == .available && !isHoldingLivePosition
+        && tunnelEstimatedProgressFraction == nil
     case .unavailable, .surfaceRoutePending, .networkDegraded, .resting, .routeInterrupted,
       .confirmingExit:
       return false
@@ -2278,6 +2330,25 @@ final class WholeShutoProductModel: ObservableObject {
     return junctionPrompts.first { $0.outgoingOccurrenceID == frame.movementOccurrenceID }
   }
 
+  // The network preview can identify an upcoming reviewed sign before a
+  // maneuver is due. Only the session's active frame authorizes the command.
+  var approachingSign: WholeShutoJunctionPrompt? {
+    guard phase == .expressway, hasCurrentGuidancePosition else { return nil }
+    if let activeJunctionPrompt { return activeJunctionPrompt }
+    guard !isHoldingLivePosition, !isLiveDrive || matcherConfidence == .high,
+      let distance = distanceToNextReviewedJunctionMeters, distance <= 1_800
+    else { return nil }
+    return nextReviewedJunctionPrompt
+  }
+
+  var followingJunctionPrompt: WholeShutoJunctionPrompt? {
+    guard let next = nextReviewedJunctionPrompt,
+      let index = junctionPrompts.firstIndex(where: { $0.outgoingOccurrenceID == next.outgoingOccurrenceID }),
+      junctionPrompts.indices.contains(index + 1)
+    else { return nil }
+    return junctionPrompts[index + 1]
+  }
+
   var nextReviewedJunctionPrompt: WholeShutoJunctionPrompt? {
     guard
       phase == .surfaceAccess || phase == .entryTransition
@@ -2285,6 +2356,7 @@ final class WholeShutoProductModel: ObservableObject {
     else {
       return nil
     }
+    guard !isConfirmingJunction else { return nil }
     if let activeJunctionPrompt {
       return activeJunctionPrompt
     }
@@ -2296,6 +2368,7 @@ final class WholeShutoProductModel: ObservableObject {
   }
 
   var distanceToNextReviewedJunctionMeters: Double? {
+    if phase == .expressway && !hasCurrentGuidancePosition { return nil }
     guard
       let route = selectedRoute,
       let prompt = nextReviewedJunctionPrompt
@@ -2362,6 +2435,14 @@ final class WholeShutoProductModel: ObservableObject {
     }
   }
 
+  var nearExpresswayCoordinates: [ShutoCoordinate] {
+    guard phase == .expressway, let route = selectedRoute,
+      let start = estimatedExpresswayPosition(at: displayedRouteFraction),
+      let end = estimatedExpresswayPosition(at: min(1, displayedRouteFraction + 1_200 / route.distanceMeters))
+    else { return [] }
+    return [start.coordinate] + route.coordinates[(start.edgeIndex + 1)..<(end.edgeIndex + 1)] + [end.coordinate]
+  }
+
   var activeRecoveryRouteCoordinates: [ShutoCoordinate] {
     guard
       isLiveDrive,
@@ -2409,7 +2490,8 @@ final class WholeShutoProductModel: ObservableObject {
 
   var vehicleHeadingDegrees: Double? {
     guard isLiveDrive else { return navigationHeadingDegrees }
-    guard isPlaying, liveLocationState == .available else { return nil }
+    guard isPlaying, liveLocationState == .available,
+      !isConfirmingJunction, !isHoldingLivePosition else { return nil }
     switch positionState {
     case .surfacePreview, .surfaceRoutePending, .boundaryTransition, .networkPreview:
       return liveVehicleCourseDegrees
@@ -3496,6 +3578,7 @@ final class WholeShutoProductModel: ObservableObject {
     circuitEntryFacilityID = nil
     circuitExitFacilityID = nil
     circuitPairingBand = nil
+    circuitPairingCoordinates = []
     circuitEntranceDistanceMeters = nil
     circuitEntranceWasOverridden = false
     circuitTariffBandsByFacilityID = [:]
@@ -3521,6 +3604,7 @@ final class WholeShutoProductModel: ObservableObject {
     circuitEntryFacilityID = nil
     circuitExitFacilityID = nil
     circuitPairingBand = nil
+    circuitPairingCoordinates = []
     circuitEntranceDistanceMeters = nil
     circuitEntranceWasOverridden = false
     circuitExitCandidates = []
@@ -3718,6 +3802,16 @@ final class WholeShutoProductModel: ObservableObject {
             evidence: tariffEvidence
           ))?.tariffBand
       }
+      // Repeated laps share a footprint. Keep this one traversal for the
+      // planning canvas only; starting still builds the full ordered plan.
+      let footprint = pairing.flatMap {
+        try? planner.planCircuit(
+          circuit: circuit,
+          entryFacilityID: $0.entrance.facilityID,
+          exitFacilityID: choosesExit ? $0.exit.facilityID : nil,
+          laps: 1
+        ).coordinates
+      }
       let resolvedPairing = pairing
       let resolvedBands = bands.compactMapValues { $0 }
       let resolvedCandidates = candidates
@@ -3730,6 +3824,7 @@ final class WholeShutoProductModel: ObservableObject {
           self.phase == .planning,
           self.selectedCircuit?.circuitID == circuit.circuitID
         else { return }
+        self.circuitPairingCoordinates = footprint ?? []
         self.circuitEntranceCandidates = resolvedCandidates
         self.circuitEntryFacilityID =
           resolvedPairing?.entrance.facilityID
@@ -4613,6 +4708,7 @@ final class WholeShutoProductModel: ObservableObject {
       liveVehicleSpeedMetersPerSecond = nil
       positionLossAnnounced = false
       positionLossAnnouncedAtMilliseconds = nil
+      lastTunnelReminderAtMilliseconds = nil
       failureCode = nil
       if let started = admissionInterval {
         signposter.endInterval("Admission", started)
@@ -4887,15 +4983,19 @@ final class WholeShutoProductModel: ObservableObject {
           update.drawsPosition
         {
           refreshTunnelEstimateAnchor(from: envelope)
-        } else if update.navigationSnapshot.journeyPhase == .strictRoute {
+          announceRouteContextIfDue(after: update)
+        } else if update.navigationSnapshot.journeyPhase == .strictRoute, isHoldingLivePosition {
           updateTunnelEstimate(
             atMilliseconds: observation.receivedAtMilliseconds
           )
           scheduleTunnelEstimateRefreshIfNeeded(
             atMilliseconds: observation.receivedAtMilliseconds
           )
-        } else {
+        } else if update.navigationSnapshot.journeyPhase != .strictRoute {
           clearTunnelEstimate()
+        }
+        if isConfirmingJunction, speechCoordinator?.scheduler.activeCommand != nil {
+          speechCoordinator?.invalidateGuidance(keepingNotices: true)
         }
       case .exitTransition:
         guard var adapter = liveSurfaceEgressAdapter else {
@@ -4949,9 +5049,12 @@ final class WholeShutoProductModel: ObservableObject {
       }
       guard isCurrent() else { return }
       if phase != .completed {
-        if liveLocationState == .available, positionLossAnnounced {
+        if liveLocationState == .available, positionLossAnnounced, hasCurrentGuidancePosition {
           positionLossAnnounced = false
-          announceJourneyNotice(.positionRecovered)
+          // A turn coming out of a tunnel takes precedence over the GPS chime.
+          if phase != .expressway || (distanceToNextReviewedJunctionMeters ?? .infinity) > 1_200 {
+            announceJourneyNotice(.positionRecovered)
+          }
         }
         flushJourneyNotice()
         await captureAndPersistLiveCheckpoint(from: session)
@@ -5220,7 +5323,9 @@ final class WholeShutoProductModel: ObservableObject {
       phase = .exitTransition
       progressFraction = 0
       presentationProjection = nil
-      announceJourneyNotice(.exiting)
+      // An immediate handoff speaks the first surface step (or arrival)
+      // in this same update. Only a separate exit transition needs a notice.
+      if liveSurfaceEgressAdapter != nil { announceJourneyNotice(.exiting) }
     case .surfaceEgress:
       speechCoordinator?.invalidateGuidance()
       clearTunnelEstimate()
@@ -5292,7 +5397,9 @@ final class WholeShutoProductModel: ObservableObject {
       progressFraction,
       measurement.fractionAlongRoute
     )
-    scheduleLiveSurfaceSpeech(forceCurrentStep: false)
+    if rerouteSpeech.matched() {
+      scheduleLiveSurfaceSpeech(forceCurrentStep: false)
+    }
     guard completesJourney,
       progressFraction >= 0.995,
       let destination = route.coordinates.last,
@@ -5772,6 +5879,7 @@ final class WholeShutoProductModel: ObservableObject {
     else {
       return false
     }
+    rerouteSpeech.missed()
     consecutiveSurfaceOffRouteObservations += 1
     return consecutiveSurfaceOffRouteObservations
       >= Self.surfaceRerouteRequiredOffRouteObservations
@@ -5836,8 +5944,10 @@ final class WholeShutoProductModel: ObservableObject {
     isReroutingSurfaceRoute = true
     liveLocationState = .degraded
     liveLocationIssueCode = Self.surfaceRouteReroutingCode
-    speechCoordinator?.invalidateGuidance()
-    announceJourneyNotice(notice)
+    speechCoordinator?.invalidateGuidance(keepingNotices: true)
+    if rerouteSpeech.began() || notice != .rerouting {
+      announceJourneyNotice(notice)
+    }
     surfaceRerouteTask = Task { [weak self] in
       var resolved = await resolver.route(from: coordinate, to: destination)
       if resolved == nil,
@@ -5880,11 +5990,9 @@ final class WholeShutoProductModel: ObservableObject {
         return
       }
       self.progressFraction = 0
-      self.speechCoordinator?.stopProviderSurface()
       self.surfaceSpeechGeneration += 1
       self.liveLocationState = .available
       self.liveLocationIssueCode = nil
-      self.scheduleLiveSurfaceSpeech(forceCurrentStep: true)
       self.persistCheckpoint()
     }
   }
@@ -5908,6 +6016,7 @@ final class WholeShutoProductModel: ObservableObject {
     surfaceRerouteRequestID = nil
     consecutiveSurfaceOffRouteObservations = 0
     isReroutingSurfaceRoute = false
+    rerouteSpeech = SurfaceRerouteSpeech()
   }
 
   private func startPlaybackLoop() {
@@ -6247,14 +6356,19 @@ final class WholeShutoProductModel: ObservableObject {
     )
     coordinator.statusDidChange = { [weak self, weak coordinator] status in
       guard let self else { return }
-      if case .speaking(let identity) = status,
-        coordinator?.scheduler.activeCommand?.identity == identity
-      {
-        self.consumedGuidancePromptIDs.insert(identity.promptID)
-        if self.isLiveDrive { self.persistCheckpoint() }
+      if case .speaking(let identity) = status {
+        self.lastSpeechAtMilliseconds = self.nowMillisecondsProvider()
+        // An entire tunnel may pass without a location callback to flush
+        // the pending notice. Delivery starts on the audio callback.
+        if self.pendingNotice?.identity == identity { self.pendingNotice = nil }
+        if coordinator?.scheduler.activeCommand?.identity == identity || identity.promptID.hasPrefix("context.") {
+          self.consumedGuidancePromptIDs.insert(identity.promptID)
+          if self.isLiveDrive { self.persistCheckpoint() }
+        }
       }
       self.speechStatus = status
     }
+    lastSpeechAtMilliseconds = nil
     speechCoordinator = coordinator
     coordinator.setMode(speechMode)
     speechStatus = .idle
@@ -6338,6 +6452,7 @@ final class WholeShutoProductModel: ObservableObject {
   var canRepeatGuidance: Bool {
     guard isPlaying, speechMode != .muted, let speechCoordinator else { return false }
     if isLiveDrive, liveLocationState != .available { return false }
+    if rerouteSpeech.isConfirming && (phase == .surfaceAccess || phase == .surfaceEgress) { return false }
     switch phase {
     case .surfaceAccess, .surfaceEgress:
       guard positionState == .surfacePreview,
@@ -6387,6 +6502,72 @@ final class WholeShutoProductModel: ObservableObject {
 
   var liveSessionIdentity: ObjectIdentifier? {
     liveDriveSession.map(ObjectIdentifier.init)
+  }
+
+  // These are plan previews, never maneuver commands. Speak only on a
+  // freshly admitted occurrence, outside the released maneuver window.
+  private func announceRouteContextIfDue(after update: NavigationSessionUpdate) {
+    guard isLiveDrive, isPlaying, speechMode == .full, phase == .expressway,
+      update.admittedConfidence == .high, runtimeJourneyPhase == .strictRoute,
+      hasCurrentGuidancePosition, !isHoldingLivePosition, !positionLossAnnounced,
+      let progress = admittedProgress, progress.occurrenceID == runtimeOccurrenceID,
+      let route = selectedRoute, let next = nextReviewedJunctionPrompt,
+      let distance = distanceToNextReviewedJunctionMeters, distance > 1_500,
+      let speechCoordinator, pendingNotice == nil
+    else { return }
+    switch speechStatus {
+    case .idle, .suppressed: break
+    default: return
+    }
+
+    let tunnel = approachingLongTunnel(from: progress, on: route)
+    guard let last = lastSpeechAtMilliseconds ?? liveLocationStartedAtMilliseconds else { return }
+    let elapsed = nowMillisecondsProvider() - last
+    guard elapsed >= (tunnel ? 12_000 : 90_000) else { return }
+    let bucket = tunnel ? "tunnel" : String(Int(distance / 2_000))
+    let id = "context.\(next.outgoingOccurrenceID).\(bucket)"
+    guard !consumedGuidancePromptIDs.contains(id) else { return }
+    let locale = languageSelectionProvider().guidanceVoiceLocale
+    let copy = KaidoInterfaceText(locale: locale)
+    let name = next.localizedJunctionNames[locale] ?? next.nameJA
+    let text: String
+    if tunnel {
+      let sign = next.japaneseSignText
+      text = copy.resolve(
+        japanese: "この先は長いトンネルです。予定経路は\(name)、\(sign)方面です。案内標識をご確認ください。",
+        simplifiedChinese: "前方是长隧道。计划途经\(name)，\(sign)方向。请留意现场路牌。",
+        english: "Long tunnel ahead. The planned route passes \(name). Follow the road signs.")
+    } else {
+      let km = Int((distance / 1_000).rounded())
+      text = copy.resolve(
+        japanese: "この先、\(name)までおよそ\(km)キロです。",
+        simplifiedChinese: "前方约\(km)公里是\(name)。",
+        english: "About \(km) kilometers to \(name).")
+    }
+    _ = speechCoordinator.submitNotice(GuidanceSpeechCommand(
+      identity: GuidanceSpeechIdentity(promptID: id, anchorID: "JOURNEY_STATUS",
+        anchorOccurrenceID: progress.occurrenceID),
+      routePlanID: route.routePlan.id, languageCode: locale.speechLanguageCode, spokenText: text))
+  }
+
+  private func approachingLongTunnel(
+    from progress: ShutoRouteRuntimeProgress, on route: ShutoPlannedRoute
+  ) -> Bool {
+    var approach = -route.edges[progress.occurrenceIndex].lengthMeters * progress.fractionAlongOccurrence
+    var covered = 0.0
+    for edge in route.edges[progress.occurrenceIndex...] {
+      let tags = waysByID[edge.wayID]?.tags
+      if tags?["tunnel"] == "yes" || tags?["covered"] == "yes" {
+        guard approach >= 150 else { return false }
+        covered += edge.lengthMeters
+        if covered >= 1_500 { return true }
+      } else {
+        approach += edge.lengthMeters + covered
+        if approach > 650 { return false }
+        covered = 0
+      }
+    }
+    return false
   }
 
   private func announceJourneyNotice(_ notice: WholeShutoJourneyNotice) {
@@ -6460,11 +6641,14 @@ final class WholeShutoProductModel: ObservableObject {
   }
 
   private func scheduleLiveSurfaceSpeech(forceCurrentStep: Bool) {
-    guard isLiveDrive, isPlaying,
+    guard isLiveDrive, isPlaying, !rerouteSpeech.isConfirming,
       let progress = activeSurfaceStepProgress,
       let current = surfaceSpeechCommand(at: progress.index),
       let speechCoordinator
     else { return }
+    if progress.remainingMeters > Self.surfaceSpeechPreannounceDistanceMeters,
+      case .speaking(let active) = speechCoordinator.status,
+      active.promptID.hasPrefix("journey.rerouting.") { return }
     let command: GuidanceSpeechCommand
     if !forceCurrentStep,
       speechCoordinator.startedIdentities.contains(current.identity),
@@ -6539,7 +6723,7 @@ final class WholeShutoProductModel: ObservableObject {
         )
       )
       presentationProjection = projection
-      guard let emission else {
+      guard let emission, !isConfirmingJunction else {
         return
       }
       if let entranceAnnouncement,
@@ -7203,8 +7387,10 @@ final class WholeShutoProductModel: ObservableObject {
     else {
       tunnelEstimatedProgressFraction = nil
       tunnelEstimateUncertaintyMeters = nil
+      tunnelEstimateAtLimit = false
       return
     }
+    tunnelEstimateAtLimit = estimate.isAtLimit
     tunnelEstimatedProgressFraction = min(
       1,
       max(progressFraction, estimate.routeDistanceMeters / route.distanceMeters)
@@ -7215,22 +7401,39 @@ final class WholeShutoProductModel: ObservableObject {
   private func scheduleTunnelEstimateRefreshIfNeeded(
     atMilliseconds nowMilliseconds: Int
   ) {
-    guard
-      tunnelEstimatedProgressFraction != nil,
-      let anchor = tunnelEstimateAnchor,
-      nowMilliseconds >= anchor.receivedAtMilliseconds,
-      Double(nowMilliseconds - anchor.receivedAtMilliseconds) / 1_000
-        < TunnelPositionEstimator.maximumHorizonSeconds
-    else {
+    guard tunnelEstimatedProgressFraction != nil, let anchor = tunnelEstimateAnchor,
+      phase == .expressway, isPlaying, isLiveDrive
+    else { return }
+    if !tunnelEstimateAtLimit {
+      scheduleLiveLocationFreshnessCheck(afterMilliseconds: Self.tunnelEstimateRefreshMilliseconds)
       return
     }
-    scheduleLiveLocationFreshnessCheck(
-      afterMilliseconds: Self.tunnelEstimateRefreshMilliseconds
-    )
+
+    // A long outage can outlast the estimate by many minutes. Reassure the
+    // driver without projecting another metre or announcing a turn.
+    let reference = max(anchor.receivedAtMilliseconds, lastTunnelReminderAtMilliseconds ?? 0)
+    let interval = Self.tunnelReminderIntervalMilliseconds
+    let elapsed = nowMilliseconds - reference
+    if elapsed >= interval {
+      lastTunnelReminderAtMilliseconds = nowMilliseconds
+      if speechMode == .full, pendingNotice == nil,
+        nowMilliseconds - (lastSpeechAtMilliseconds ?? 0) >= 30_000
+      {
+        announceJourneyNotice(.awaitingTunnelFix)
+        // A reminder that could not start must not play after reacquisition.
+        pendingNotice = nil
+      }
+    }
+    // With coarse fixes the normal freshness timer must still detect a
+    // subsequent loss. With no fixes, wake only for the next reminder.
+    if liveLocationState == .stale {
+      scheduleLiveLocationFreshnessCheck(afterMilliseconds: elapsed >= interval ? interval : interval - elapsed)
+    }
   }
 
   private func clearTunnelEstimate() {
     tunnelEstimateAnchor = nil
+    tunnelEstimateAtLimit = false
     tunnelEstimatedProgressFraction = nil
     tunnelEstimateUncertaintyMeters = nil
   }

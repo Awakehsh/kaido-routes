@@ -18,9 +18,9 @@ internal review workbench.
   Yokohama-side Daikoku loop, and a scenic grand tour past Haneda, Minato
   Mirai, and the Yokohama Bay Bridge. These three Daikoku experiences end
   inside the PA, including completion of the chosen laps on the loop. The driver
-  chooses a route, never designs an entrance or exit: selecting an
-  experience derives the pairing automatically, shows it as one factual line
-  with ranked alternatives one disclosure away, offers a 1–9 lap count on
+  previews a course by paging through the catalog or choosing from All
+  routes. Selecting the experience derives the pairing automatically, presents
+  editable endpoints and a separate toll estimate, offers a 1–9 lap count on
   loops, plans the experience as one ordered occurrence sequence, and runs it
   as a round trip through the normal review gate. Tariff bands come from dated ACTIVE
   evidence (normal car, ETC): the minimum band is asserted only with a
@@ -263,7 +263,11 @@ internal review workbench.
   instead of hiding it. Without a selected route the whole-network line map
   remains the network presentation.
 - During expressway travel the driver can switch between the normal geographic
-  map and the whole-network line map. A junction inset appears only when an
+  map and the whole-route track map. Both distinguish the dashed driven
+  portion from the highlighted near section. The track map stays close to
+  the vehicle through a junction. Full voice adds route orientation on long
+  approaches and status reminders during prolonged tunnel holds. A junction
+  inset appears only when an
   exact adjacent-edge movement matches a reviewed, snapshot-bound definition;
   route-label changes and nearest-JCT geometry cannot create one.
 - The reviewed whole-network catalog contains 165 exact movement definitions.

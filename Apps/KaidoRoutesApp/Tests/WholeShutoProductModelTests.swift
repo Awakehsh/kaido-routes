@@ -3368,6 +3368,38 @@ final class WholeShutoProductModelTests: XCTestCase {
       "Lap change unavailable")
   }
 
+  func testRecalculationsSpeakOnceUntilTwoFixesConfirmTheReplacement() async throws {
+    let output = SpeechRecoveryAppOutput()
+    let model = try await speechRecoveryModel(output: output)
+    defer { model.reset() }
+    let start = try XCTUnwrap(model.accessRoute?.coordinates.first)
+    let end = try XCTUnwrap(model.accessRoute?.coordinates.last)
+    var away = Self.interpolate(from: start, to: end, fraction: 0.5)
+    output.finishActive()
+
+    func fix(_ point: ShutoCoordinate, _ second: Int) async {
+      await model.consumeLiveObservationForTesting(Self.liveLocationEnvelope(
+        id: "reroute.\(second)", coordinate: point, atMilliseconds: second * 1_000))
+    }
+    for second in [2, 18, 34] {
+      away = ShutoCoordinate(latitude: away.latitude + 0.01, longitude: away.longitude)
+      await fix(away, second)
+      await fix(away, second + 1)
+      for _ in 0..<100 where model.isReroutingSurfaceRoute {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      XCTAssertEqual(model.accessRoute?.coordinates.first, away)
+      XCTAssertEqual(output.commands.count, 2)
+      XCTAssertTrue(output.active?.promptID.contains("rerouting") == true)
+    }
+    output.finishActive()
+    await fix(away, 36)
+    XCTAssertEqual(output.commands.count, 2)
+    await fix(away, 37)
+    XCTAssertEqual(output.commands.count, 3)
+    XCTAssertEqual(output.active?.anchorID, "PROVIDER_SURFACE_STEP")
+  }
+
   func testRejoiningAccessLegCancelsPendingReroute() async throws {
     let resolver = WholeShutoGatedSurfaceRouteResolver()
     await resolver.release()
@@ -4355,6 +4387,64 @@ final class WholeShutoProductModelTests: XCTestCase {
     }
   }
 
+  func testLoopPreviewAndRouteContextFollowOnlyConfirmedProgress() async throws {
+    let clock = LiveTestClock()
+    let output = WholeShutoRecordingSpeechOutput()
+    let model = WholeShutoForegroundReleaseFactory.makeModel(
+      surfaceRouteResolver: WholeShutoPreviewSurfaceRouteResolver(), checkpointStore: nil,
+      liveLocationSource: WholeShutoBackgroundNavigationLocationSource(), speechOutput: output,
+      nowMillisecondsProvider: { clock.milliseconds }, languageSelectionProvider: Self.testLanguages,
+      driveRecordPreferenceStore: UserDefaults(suiteName: UUID().uuidString)!)
+    let route = try model.planner.planCircuit(
+      circuit: .c2InnerWithBayshore, entryFacilityID: "shuto.ic.c2.takinogawa",
+      exitFacilityID: "shuto.ic.5.itabashihoncho", laps: 1)
+    let record = Self.savedRouteRecord(route.routePlan, templateParameters: [
+      "source": "CIRCUIT", "preference": "RECOMMENDED", "laps": "1",
+      "circuit_id": ShutoCircuitDefinition.c2InnerWithBayshore.id,
+    ])
+    XCTAssertTrue(model.openSavedRoute(record, origin: route.entryFacility.coordinate))
+    await waitForLiveNavigationPreparation(model)
+    let started = await model.startLiveJourney()
+    XCTAssertTrue(started)
+    defer { model.reset() }
+    var previewedBeforeSpeech = false
+    var sawStraightSign = false
+    var confirming = false
+    for index in route.edges.indices {
+      let a = route.coordinates[index], b = route.coordinates[index + 1]
+      for fraction in Self.oneHertzFractions(from: a, to: b) {
+        clock.milliseconds += 1_000
+        await model.consumeLiveObservationForTesting(Self.liveLocationEnvelope(
+          id: "context.\(clock.milliseconds)",
+          coordinate: Self.interpolate(from: a, to: b, fraction: fraction),
+          atMilliseconds: clock.milliseconds, courseDegrees: Self.bearing(from: a, to: b),
+          speedMetersPerSecond: 18))
+        if model.isConfirmingJunction {
+          confirming = true
+          XCTAssertNil(model.distanceToNextReviewedJunctionMeters)
+          XCTAssertNil(model.activeJunctionInsetPrompt)
+          XCTAssertFalse(model.canRepeatGuidance)
+        }
+        if let sign = model.approachingSign {
+          if model.activeJunctionPrompt == nil { previewedBeforeSpeech = true }
+          if sign.branchSide == .straight {
+            sawStraightSign = true
+            XCTAssertNil(model.activeJunctionInsetPrompt)
+          }
+        }
+      }
+      if model.progressFraction > 0.80 { break }
+    }
+    XCTAssertTrue(previewedBeforeSpeech)
+    XCTAssertTrue(sawStraightSign)
+    XCTAssertTrue(confirming)
+    let contexts = output.commands.filter { $0.identity.promptID.hasPrefix("context.") }
+    XCTAssertTrue(contexts.contains { $0.identity.promptID.hasSuffix(".tunnel") })
+    XCTAssertTrue(contexts.contains { $0.spokenText.contains("キロ") })
+    XCTAssertTrue(contexts.allSatisfy { $0.languageCode == "ja-JP" })
+    XCTAssertEqual(Set(contexts.map(\.identity.promptID)).count, contexts.count)
+  }
+
   func testLiveTunnelGapCoastsPresentationWithoutAdvancingAuthority()
     async throws
   {
@@ -4499,6 +4589,24 @@ final class WholeShutoProductModelTests: XCTestCase {
     XCTAssertEqual(model.progressFraction, authoritativeProgress)
     XCTAssertEqual(
       output.commands.filter { $0.identity.anchorID != "JOURNEY_STATUS" }.count, spokenPromptCount)
+    nowMilliseconds += 46_000
+    model.evaluateLiveLocationFreshness(atMilliseconds: nowMilliseconds)
+    XCTAssertTrue(model.tunnelEstimateAtLimit)
+    XCTAssertEqual(model.displayedRouteFraction, model.tunnelEstimatedProgressFraction)
+    XCTAssertEqual(model.routeProgressGeometry?.traveledCoordinates.last, model.currentCoordinate)
+    XCTAssertEqual(model.progressFraction, authoritativeProgress)
+    XCTAssertFalse(model.hasCurrentGuidancePosition)
+    XCTAssertNil(model.distanceToNextReviewedJunctionMeters)
+    XCTAssertNil(model.activeJunctionInsetPrompt)
+    XCTAssertNil(model.approachingSign)
+    let held = model.displayedRouteFraction
+    nowMilliseconds += WholeShutoProductModel.tunnelReminderIntervalMilliseconds
+    model.evaluateLiveLocationFreshness(atMilliseconds: nowMilliseconds)
+    model.evaluateLiveLocationFreshness(atMilliseconds: nowMilliseconds + 1_000)
+    XCTAssertEqual(output.commands.filter { $0.identity.promptID.contains("awaitingTunnelFix") }.count, 1)
+    XCTAssertEqual(model.displayedRouteFraction, held)
+    XCTAssertEqual(model.runtimeOccurrenceID, authoritativeOccurrence)
+    XCTAssertEqual(output.commands.filter { $0.identity.anchorID != "JOURNEY_STATUS" }.count, spokenPromptCount)
     let resumeIndex = try XCTUnwrap(
       route.routePlan.occurrence(id: authoritativeOccurrence)
     ).index
@@ -5363,7 +5471,10 @@ final class WholeShutoProductModelTests: XCTestCase {
     // the minimum band instead of Kasumigaseki on the course.
     XCTAssertEqual(model.circuitExitFacilityID, "shuto.ic.4.gaien")
     XCTAssertEqual(model.circuitPairingBand, .minimum(yen: 300))
+    let preview = model.circuitPairingCoordinates
+    XCTAssertFalse(preview.isEmpty)
     XCTAssertTrue(model.startCircuitJourney())
+    XCTAssertEqual(model.selectedRoute?.coordinates, preview)
     await waitForLiveNavigationPreparation(model)
     XCTAssertEqual(model.phase, .review)
     XCTAssertTrue(model.canStartLiveNavigation)

@@ -69,17 +69,17 @@ preference, drive record and history, known map limitations, privacy, and
 licences. **Prefer highways** is the
 default, with **Avoid when possible** as the alternative. A corner
 `© OpenStreetMap` credit, linked to the OpenStreetMap copyright page, sits just
-above the dock on every map that draws the network. Each catalog card presents the
-route as a finished experience: its directional shape thumbnail with a loop or
-tour badge, its route shields and name, reference duration and distance, and
-one fact — the PA it ends in or stops at, otherwise its first landmark.
-Selecting a card derives the entrance/exit pairing from the origin as one
-factual line. It does not lead with a destination
-field, and it does not show an editorial, operator, creator, or community
-recommendation feed.
+above the dock on every map that draws the network. The expanded catalog shows one
+experience per page. Paging or choosing a row in **All routes** previews its
+ordered shape and direction on the network diagram, without choosing an
+entrance or requesting location. The catalog pairs the route shields and
+name with reference duration, distance, and one distinguishing fact. The
+list also includes a directional thumbnail and a loop or tour badge. Tapping
+the current page chooses the experience. The panel below the route retains
+saved routes, history, custom planning, and optional destination search.
 
 Catalog reference figures come from the same representative snapshot-bound
-route as the thumbnail and describe one Shuto traversal. They explicitly exclude
+route as the map preview and describe one Shuto traversal. They explicitly exclude
 ordinary-road access, egress, and live traffic. Using a named route opens the
 parked journey review directly; revisiting the planning map exposes entrance/exit
 editing as a compact secondary action rather than an empty full-size choice card.
@@ -88,8 +88,8 @@ Selecting an experience replaces the catalog with one compact draft that has
 an explicit **All routes** return action. The draft labels the entrance and its
 automatically recommended exit separately; changing the entrance always
 recomputes the exit and tariff band as one pairing. Either end is the
-driver's to fix: **Change entrance** lists the ranked entrances, and
-**Change exit** lists every exit the experience reaches after the entrance in
+driver's to fix: tapping the entrance lists ranked alternatives, and
+tapping the exit lists every exit the experience reaches after the entrance in
 driving order, searchable, each priced as a pairing with that entrance. A
 fixed exit survives an entrance change and is priced again for it; choosing
 the recommended exit again returns to the derived pairing. Route sequences pair every
@@ -347,25 +347,21 @@ response rather than competing with the navigation audio session.
 The map occupies most of the screen. The self-drawn Kaido presentation — the
 whole-network line diagram before a route exists, the track map after — is the
 primary canvas, and a persistent control keeps the geographic presentation one
-switch away. The map supports automatic, day, and night appearance. Day uses a
-cool pale map, dark labels, and high-contrast route colors; night retains blue-black
-asphalt, an ink Tokyo Bay, and illuminated route lines. Both use plated labels
-that never sit on the carriageways. Instrument controls remain dark and legible
-against either map. Until
-the driver chooses a route the network stays receded; selecting a catalog
-experience lights only its member routes in their route colors. Junction
-names stay on the diagram. The unzoomed network marks classic places with
-licensed circular photographs (Tokyo Tower, Tokyo Skytree, Haneda, Minato
-Mirai, and the named bridges) and names a short PA set — Daikoku, Tatsumi
-First, Shibaura, Heiwajima, Oi, and Hakozaki. Pinching past the detail
-threshold names those places and every bundled PA. A
-checkered start-grid glyph may mark the derived entrance direction; it is
-purely presentational. Each journey phase re-establishes its natural default (planning,
+switch away. The map, controls, and panels share the automatic, day, or night
+appearance. Adaptive amber marks the course on the diagram. Route shields
+retain their own colors. The diagram uses a uniform scale to preserve the
+shape of the route as the frame moves between experiences. Landmark line
+drawings, selected junction labels, and the muted network provide context.
+When a pairing resolves, the diagram fits one traversal with the actual
+approach and departure on the expressway. Repeated laps share this footprint.
+Collapsing the catalog reveals the full network with place photographs and
+notable PAs. Pinching closer in that view reveals facility details.
+Each journey phase re-establishes its natural default (planning,
 review, and the expressway body open on the Kaido presentation; ordinary-road
 legs open on the geographic map), and the driver may override it at any time.
 While planning, the diagram carries the driver's current position, the selected
-circuit's member routes at full color over a receded rest-of-network, and the
-derived entrance and exit marks; these marks are presentation only and carry no
+course over the rest of the network, and the derived entrance and exit marks.
+All these marks are presentation only and carry no
 guidance authority. A bottom panel contains the current ordered route and the
 next legal action. Its visible handle is functional: pulling down or tapping it
 collapses the panel to a route summary and pulling up reopens it, preserving map
@@ -385,8 +381,13 @@ closer — the same anchored pinch, double-tap, and clamped pan as the network
 diagram. While driving, the frame follows the current position at a closer
 zoom by default; any gesture hands the viewport to the driver and a recenter
 control returns it, with the whole-route frame one double-tap away. The next
-facility ahead of the position claims its plate first, and an IC or PA there
-carries its remaining route distance. In landscape the instrument column (title, guidance
+facility ahead of the position claims its plate first. Its name stays visible
+without a competing distance while a reviewed junction is ahead. The camera
+keeps following the near section when the inset appears. The arrow follows
+the visible road ahead, with the remaining route drawn over repeated passes
+and a dashed stroke for the portion already driven. The geographic map
+separates the same portions and outlines the immediate route.
+In landscape the instrument column (title, guidance
 banner, and dock) sits on the leading edge and the map owns the remaining
 width at full height; portrait keeps the floating top bar and bottom dock. Off-route network appears
 only as quiet context or not at all. Repeated laps remain separate occurrences
@@ -503,10 +504,24 @@ The driving surface prioritizes:
 4. whole-route progress; and
 5. one safe finish action.
 
-The next reviewed decision is the primary visual even before its actor-owned
-voice or junction-inset threshold is reached. Its distance is the largest
-number on the driving surface, while the selected movement text and outgoing
-route shield remain directly adjacent. The lower instrument strip carries the
+Between decisions the banner names the current road and previews the
+distance to the next reviewed junction. Within 1.8 km a confirmed approach
+can preview the Japanese sign and the planned direction. Closely spaced
+junctions include a short look ahead. Confirmed mainline continuations keep
+the sign without inventing a side branch. The released maneuver remains
+the primary instruction when due.
+
+When the marker reaches a decision before its outgoing branch is confirmed,
+the old arrow, distance, repeat action, and inset retire together. The banner
+shows that confirmation is pending and labels the planned road separately.
+No following turn is inferred. A tunnel estimate can move both maps but
+cannot authorize an instruction. At its limit, the position stays visibly
+uncertain and distance and time estimates give way to the hold status.
+Full speech can announce a long tunnel before entry, provide occasional
+route context on long approaches, and remind the driver of prolonged signal
+loss. These are separate from the one-shot preparation and final prompts.
+
+The lower instrument strip carries the
 reference time remaining (the review's duration, scaled by progress),
 full-journey distance remaining, and one
 continuous route-thread progress rail. It must not promote the route's total
@@ -518,8 +533,8 @@ navigation, without a motion-based lock. Both maps show the active route and
 eligible current position. On the track map, the marker communicates the exact
 route occurrence and progress without implying geographic precision. A
 route-bound junction inset temporarily becomes the strongest visual when it
-helps the next decision. It overlays either presentation and is never a third
-map mode. In labeled replay it appears only after a supported left or right
+helps the next decision. It joins the primary banner in portrait and sits
+over the map in landscape. It can appear on either map presentation. In labeled replay it appears only after a supported left or right
 DecisionZone frame crosses its bound prompt threshold, then disappears after
 that frame clears. The normal guidance card may preview the stored instruction
 before that threshold. The inset preserves the bound Japanese sign target,

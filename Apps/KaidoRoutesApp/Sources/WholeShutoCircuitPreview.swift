@@ -1,6 +1,8 @@
 import Foundation
+import KaidoRouting
 
 struct WholeShutoCircuitPreview: Equatable, Sendable {
+  let coordinates: [ShutoCoordinate]
   let points: [CGPoint]
   let distanceMeters: Double
   let junctionCount: Int

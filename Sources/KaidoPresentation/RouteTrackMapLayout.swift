@@ -71,26 +71,34 @@ public struct RouteTrackMapLayout: Equatable, Sendable {
   public let trackPoints: [TrackPoint]
   public let facilityMarks: [FacilityMark]
 
-  /// Smoothed points whose fraction lies inside the range, for span coloring.
+  /// Include the interpolated endpoints so the ink meets the vehicle even
+  /// when a long segment has no sample in the highlighted range.
   public func points(
     fromFraction start: Double,
     toFraction end: Double
   ) -> [TrackPoint] {
-    trackPoints.filter { $0.fraction >= start && $0.fraction <= end }
+    guard end > start else { return [] }
+    return [point(atFraction: start)]
+      + trackPoints.filter { $0.fraction > start && $0.fraction < end }
+      + [point(atFraction: end)]
   }
 
   public func point(atFraction fraction: Double) -> TrackPoint {
-    let clamped = min(max(fraction, 0), 1)
-    var best = trackPoints[0]
-    var bestDelta = Double.infinity
-    for point in trackPoints {
-      let delta = abs(point.fraction - clamped)
-      if delta < bestDelta {
-        bestDelta = delta
-        best = point
+    let target = min(max(fraction, 0), 1)
+    var lower = 0
+    var upper = trackPoints.count - 1
+    while upper - lower > 1 {
+      let mid = (lower + upper) / 2
+      if trackPoints[mid].fraction < target {
+        lower = mid
+      } else {
+        upper = mid
       }
     }
-    return best
+    let a = trackPoints[lower], b = trackPoints[upper]
+    guard b.fraction > a.fraction else { return a }
+    let t = (target - a.fraction) / (b.fraction - a.fraction)
+    return TrackPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, fraction: target)
   }
 
   /// Local travel heading in degrees (0 = +x, counterclockwise-positive in

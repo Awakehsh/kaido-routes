@@ -27,6 +27,8 @@ struct WholeShutoTrackMapView: View {
   /// dock; the whole route must fit inside it at base zoom.
   let visibleBottomFraction: Double
   var routeDistanceMeters: Double = 0
+  var showsJunction = false
+  var showsCurrentProgress = true
   /// Overrides the top strip where plates never place; portrait derives it
   /// from the floating banner, landscape needs almost none.
   var labelTopInsetOverride: Double? = nil
@@ -42,7 +44,7 @@ struct WholeShutoTrackMapView: View {
   private static let minimumZoom = 1.0
   private static let maximumZoom = 5.0
   private static let doubleTapZoom = 2.2
-  private static let followZoom = 2.4
+  private static let followZoom = 2.7
   /// How far past a bound a gesture may drag or pinch before it is pulled
   /// back, and the spring that pulls it.
   private static let zoomOvershoot = 0.14
@@ -218,6 +220,14 @@ struct WholeShutoTrackMapView: View {
           )
         }
       }
+      .onChange(of: showsJunction) {
+        guard !userAdjustedViewport else { return }
+        followPosition(fit: fit, width: width, visibleHeight: visibleHeight)
+      }
+      .onChange(of: geometry.size) {
+        guard !userAdjustedViewport else { return }
+        followPosition(fit: fit, width: width, visibleHeight: visibleHeight)
+      }
       .onChange(of: currentCoordinate?.latitude) {
         guard !userAdjustedViewport else { return }
         followPosition(
@@ -263,8 +273,14 @@ struct WholeShutoTrackMapView: View {
     width: Double,
     visibleHeight: Double
   ) {
-    guard let position = currentTrackPosition else { return }
-    let followZoom = Self.followZoom
+    guard let position = currentTrackPosition, fit > 0 else { return }
+    // Keep screen scale through the banner transition. Lead the car slightly
+    // along its own occurrence instead of shrinking a long loop at the fork.
+    let followZoom = min(Self.maximumZoom, max(Self.followZoom, 1.65 / fit))
+    let lookAhead = layout.point(atFraction: position.fraction
+      + (showsCurrentProgress ? min(0.035, 750 / max(1, routeDistanceMeters)) : 0))
+    let focusX = position.x + (lookAhead.x - position.x) * 0.5
+    let focusY = position.y + (lookAhead.y - position.y) * 0.5
     let centerX =
       (width - RouteTrackMapLayout.designWidth * fit * followZoom) / 2
     let centerY =
@@ -273,9 +289,9 @@ struct WholeShutoTrackMapView: View {
     zoom = followZoom
     pan = clampedPan(
       CGSize(
-        width: width * 0.5 - centerX - position.x * fit * followZoom,
+        width: width * 0.5 - centerX - focusX * fit * followZoom,
         height: visibleHeight * 0.52 - centerY
-          - position.y * fit * followZoom
+          - focusY * fit * followZoom
       ),
       fit: fit,
       zoom: followZoom,
@@ -476,91 +492,58 @@ struct WholeShutoTrackMapView: View {
       )
     )
 
-    // Neon underglow on the remaining route, then span colors: traveled
-    // stays visible but quiet, remaining is lit.
-    context.drawLayer { layer in
-      layer.addFilter(.blur(radius: 5))
-      for span in spans {
-        let remainingStart = max(span.startFraction, traveled)
-        guard remainingStart < span.endFraction else { continue }
-        layer.stroke(
-          path(
-            layout.points(
-              fromFraction: remainingStart,
-              toFraction: span.endFraction
-            )
-          ),
-          with: .color(spanColor(span).opacity(0.5)),
-          style: StrokeStyle(
-            lineWidth: 13 * weightScale,
-            lineCap: .round,
-            lineJoin: .round
-          )
-        )
-      }
-    }
-    for span in spans {
-      let traveledEnd = min(span.endFraction, traveled)
-      if span.startFraction < traveledEnd {
-        context.stroke(
-          path(
-            layout.points(
-              fromFraction: span.startFraction,
-              toFraction: traveledEnd
-            )
-          ),
-          with: .color(spanColor(span).opacity(0.36)),
-          style: StrokeStyle(
-            lineWidth: 5 * weightScale, lineCap: .round, lineJoin: .round
-          )
-        )
-      }
-      let remainingStart = max(span.startFraction, traveled)
-      if remainingStart < span.endFraction {
-        context.stroke(
-          path(
-            layout.points(
-              fromFraction: remainingStart,
-              toFraction: span.endFraction
-            )
-          ),
-          with: .color(spanColor(span)),
-          style: StrokeStyle(
-            lineWidth: 5 * weightScale, lineCap: .round, lineJoin: .round
-          )
-        )
-      }
-    }
-    // Direction chevrons along the remaining route. They ride on top of the
-    // route colour rather than punching through it: a near-black chevron on
-    // a 5pt line removes most of the line's width and chops the route into
-    // visible pieces, so the mark is lighter than the line and narrower than
-    // it, and sits far enough apart to read as motion instead of a dash.
-    var chevronFraction = traveled + 0.05
-    while chevronFraction < 0.975 {
-      let point = layout.point(atFraction: chevronFraction)
-      let heading = layout.heading(atFraction: chevronFraction)
-      let center = place(point.x, point.y)
-      var chevron = Path()
-      chevron.move(to: CGPoint(x: -2.6, y: -2.3))
-      chevron.addLine(to: CGPoint(x: 1.9, y: 0))
-      chevron.addLine(to: CGPoint(x: -2.6, y: 2.3))
-      context.drawLayer { layer in
-        layer.translateBy(x: center.x, y: center.y)
-        layer.rotate(by: .degrees(heading))
-        layer.stroke(
-          chevron,
-          with: .color(Color.white.opacity(0.92)),
-          style: StrokeStyle(
-            lineWidth: 1.3, lineCap: .round, lineJoin: .round
-          )
-        )
-      }
-      chevronFraction += 0.09 / min(zoom, 2.2)
+    if traveled > 0 {
+      context.stroke(path(layout.points(fromFraction: 0, toFraction: traveled)),
+        with: .color(Palette.label.opacity(0.82)),
+        style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round, dash: [7, 6]))
     }
 
-    // Checkered start grid across the carriageway at the entrance,
-    // matching the network diagram's circuit-sheet language.
+    // Repeated laps overlap. Paint the past first, then the full remaining
+    // plan, and finally the near section, so later passes cannot mask it.
+    for span in spans where span.endFraction > traveled {
+      let start = max(traveled, span.startFraction)
+      context.stroke(path(layout.points(fromFraction: start, toFraction: span.endFraction)),
+        with: .color(spanColor(span).opacity(position == nil ? 1 : 0.75)),
+        style: StrokeStyle(lineWidth: 5 * weightScale, lineCap: .round, lineJoin: .round))
+    }
+    if position != nil, showsCurrentProgress {
+      let horizon = min(1, traveled + min(0.20, 3_000 / max(1, routeDistanceMeters)))
+      let near = path(layout.points(fromFraction: traveled, toFraction: horizon))
+      context.stroke(near, with: .color(Palette.background),
+        style: StrokeStyle(lineWidth: 16, lineCap: .round, lineJoin: .round))
+      context.stroke(near, with: .color(Palette.positionCore),
+        style: StrokeStyle(lineWidth: 13, lineCap: .round, lineJoin: .round))
+      context.stroke(near, with: .color(Palette.baseRoute),
+        style: StrokeStyle(lineWidth: 10, lineCap: .round, lineJoin: .round))
+    }
+
+    // Spacing is in screen points. A percentage of a multi-lap plan could
+    // previously put the first arrow several kilometres past the vehicle.
+    if position == nil || showsCurrentProgress {
+      var previous = layout.point(atFraction: traveled)
+      var spacing = 21.0
+      for next in layout.trackPoints where next.fraction > traveled {
+        let dx = (next.x - previous.x) * scale
+        let dy = (next.y - previous.y) * scale
+        spacing += hypot(dx, dy)
+        previous = next
+        guard spacing >= 58 else { continue }
+        spacing = 0
+        let center = place(next.x, next.y)
+        var arrow = Path()
+        arrow.move(to: CGPoint(x: -3, y: -3.5))
+        arrow.addLine(to: CGPoint(x: 1.5, y: 0))
+        arrow.addLine(to: CGPoint(x: -3, y: 3.5))
+        context.drawLayer { layer in
+          layer.translateBy(x: center.x, y: center.y)
+          layer.rotate(by: .radians(atan2(dy, dx)))
+          layer.stroke(arrow, with: .color(Palette.background),
+            style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+        }
+      }
+    }
+
+    // Checkered start grid across the carriageway at the entrance.
     if let entrance = layout.facilityMarks.first(
       where: { $0.id == entryFacilityID }
     ) {
@@ -597,8 +580,8 @@ struct WholeShutoTrackMapView: View {
     let topInset =
       labelTopInsetOverride ?? (currentCoordinate == nil ? 96.0 : 200.0)
     func claim(_ rect: CGRect) -> Bool {
-      guard rect.minX > -30, rect.maxX < width + 30,
-        rect.minY > topInset, rect.maxY < visibleHeight + 16
+      guard rect.minX >= 0, rect.maxX <= width,
+        rect.minY > topInset, rect.maxY <= visibleHeight
       else { return false }
       guard !occupied.contains(where: { $0.intersects(rect) }) else {
         return false
@@ -614,7 +597,7 @@ struct WholeShutoTrackMapView: View {
     }
 
     let nextMark =
-      position == nil
+      position == nil || !showsCurrentProgress
       ? nil
       : layout.facilityMarks
         .filter { $0.fraction > traveled + 0.002 }
@@ -644,7 +627,7 @@ struct WholeShutoTrackMapView: View {
       let isNext = mark.id == nextMark?.id
       let name = mark.nameJA.replacingOccurrences(of: "JCT・", with: "・")
       let title: String
-      if isNext, mark.kind != .junction, routeDistanceMeters > 0 {
+      if isNext, !showsJunction, !isPositionEstimated, mark.kind != .junction, routeDistanceMeters > 0 {
         let remaining =
           (mark.fraction - traveled) * routeDistanceMeters
         title = "\(distanceText(remaining)) \(name)"
@@ -665,7 +648,7 @@ struct WholeShutoTrackMapView: View {
             x: originX, y: center.y - 10, width: plateWidth, height: 20
           )
         )
-        if isNext {
+        if isNext || mark.kind == .junction {
           for verticalOffset in [-30.0, 30.0, -52.0, 52.0] {
             candidates.append(
               CGRect(
@@ -692,7 +675,7 @@ struct WholeShutoTrackMapView: View {
           text: Text(title)
             .font(
               .system(
-                size: mark.kind == .junction ? 11 : 10,
+                size: mark.kind == .junction || isNext ? 13 : 11,
                 weight: mark.kind == .junction || isNext ? .bold : .semibold
               )
             )
@@ -786,37 +769,32 @@ struct WholeShutoTrackMapView: View {
 
     // The current position renders last, above every other layer.
     if let position {
-      let heading = layout.heading(atFraction: position.fraction)
       let center = place(position.x, position.y)
-      let halo = Path(
-        ellipseIn: CGRect(
-          x: center.x - 12, y: center.y - 12, width: 24, height: 24
-        )
-      )
-      context.fill(halo, with: .color(Palette.position.opacity(0.22)))
-      let dot = Path(
-        ellipseIn: CGRect(
-          x: center.x - 7, y: center.y - 7, width: 14, height: 14
-        )
-      )
-      if isPositionEstimated {
+      // On a hairpin the tangent hidden underneath the puck can point away
+      // from the visible road. Aim at the first point outside its halo.
+      let ahead = layout.trackPoints.first { point in
+        point.fraction > position.fraction
+          && hypot(point.x - position.x, point.y - position.y) * scale >= 21
+      } ?? layout.trackPoints.last!
+      let heading = atan2(ahead.y - position.y, ahead.x - position.x) * 180 / Double.pi
+      let halo = Path(ellipseIn: CGRect(x: center.x - 21, y: center.y - 21, width: 42, height: 42))
+      context.fill(halo, with: .color(Palette.position.opacity(0.27)))
+      let dot = Path(ellipseIn: CGRect(x: center.x - 13, y: center.y - 13, width: 26, height: 26))
+      if !showsCurrentProgress {
         context.fill(dot, with: .color(Palette.background))
-        context.stroke(
-          dot,
-          with: .color(Palette.position),
-          style: StrokeStyle(lineWidth: 2.4, dash: [3, 2.4])
-        )
+        context.stroke(dot, with: .color(Palette.position),
+          style: StrokeStyle(lineWidth: 3, dash: [5, 3]))
+        context.draw(Text("?").font(.system(size: 15, weight: .bold))
+          .foregroundStyle(Palette.position), at: center)
       } else {
         context.fill(dot, with: .color(Palette.positionCore))
-        context.stroke(
-          dot,
-          with: .color(Palette.background),
-          style: StrokeStyle(lineWidth: 1.6)
-        )
+        context.stroke(dot, with: .color(Palette.background),
+          style: StrokeStyle(lineWidth: 2.5, dash: isPositionEstimated ? [4, 3] : []))
         var arrow = Path()
-        arrow.move(to: CGPoint(x: -3, y: -1.6))
-        arrow.addLine(to: CGPoint(x: 0, y: -7))
-        arrow.addLine(to: CGPoint(x: 3, y: -1.6))
+        arrow.move(to: CGPoint(x: -6.5, y: 6.5))
+        arrow.addLine(to: CGPoint(x: 0, y: -9))
+        arrow.addLine(to: CGPoint(x: 6.5, y: 6.5))
+        arrow.addLine(to: CGPoint(x: 0, y: 3))
         arrow.closeSubpath()
         context.drawLayer { layer in
           layer.translateBy(x: center.x, y: center.y)

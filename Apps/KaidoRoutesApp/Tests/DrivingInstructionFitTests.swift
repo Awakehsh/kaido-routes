@@ -14,8 +14,8 @@ final class DrivingInstructionFitTests: XCTestCase {
   /// The instruction column beside the maneuver tile and the controls, and
   /// the card's full width, which the instruction takes at accessibility
   /// sizes: the screen less the bar's and the card's padding.
-  private static let cardWidth: Double = 375 - 28 - 20
-  private static let columnWidth: Double = cardWidth - 56 - 13 - 13 - 44
+  private static let cardWidth: Double = 375 - 28 - 32
+  private static let columnWidth: Double = cardWidth - 56 - 12 - 12 - 44
   /// The banner sits over the map: the instruction takes at most this much
   /// of the screen.
   private static let heightBudget = 0.4 * screenHeight
@@ -42,17 +42,16 @@ final class DrivingInstructionFitTests: XCTestCase {
     }
   }
 
-  /// At the default text size the instruction lays out exactly as the fixed
-  /// 20 pt it replaces.
-  func testDefaultSizeLaysOutAsBefore() throws {
+  /// The primary direction uses the system face at 20 pt before scaling.
+  func testDefaultInstructionMatchesSystemSemiboldAtBothBannerWidths() throws {
     for (locale, cue) in try Self.longestCues() {
-      let before = Text(cue)
-        .font(.system(size: 20, weight: .bold, design: .rounded))
+      let reference = Text(cue)
+        .font(.system(size: 20, weight: .semibold))
         .fixedSize(horizontal: false, vertical: true)
       for width in [Self.columnWidth, Self.cardWidth] {
         XCTAssertEqual(
           Self.height(of: DrivingInstructionText(text: cue), width: width, size: .large),
-          Self.height(of: before, width: width, size: .large),
+          Self.height(of: reference, width: width, size: .large),
           "\(locale.rawValue) at \(width)"
         )
       }

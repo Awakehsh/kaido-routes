@@ -263,7 +263,11 @@ internal review workbench.
   instead of hiding it. Without a selected route the whole-network line map
   remains the network presentation.
 - During expressway travel the driver can switch between the normal geographic
-  map and the whole-network line map. A junction inset appears only when an
+  map and the whole-route track map. Both distinguish the dashed driven
+  portion from the highlighted near section. The track map stays close to
+  the vehicle through a junction. Full voice adds route orientation on long
+  approaches and status reminders during prolonged tunnel holds. A junction
+  inset appears only when an
   exact adjacent-edge movement matches a reviewed, snapshot-bound definition;
   route-label changes and nearest-JCT geometry cannot create one.
 - The reviewed whole-network catalog contains 165 exact movement definitions.

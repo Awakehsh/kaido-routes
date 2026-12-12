@@ -5,6 +5,20 @@ import Testing
 
 @Suite("Route track map layout")
 struct RouteTrackMapLayoutTests {
+  @Test("a short highlighted segment stays attached to a moving marker on a sparse road")
+  func continuousProgress() throws {
+    let layout = try #require(RouteTrackMapLayout.make(
+      routeCoordinates: [.init(latitude: 35, longitude: 139), .init(latitude: 35.1, longitude: 139.1)],
+      facilities: []))
+    let point = layout.point(atFraction: 0.507)
+    let next = layout.point(atFraction: 0.508)
+    #expect(point.fraction == 0.507)
+    #expect(next.x > point.x)
+    #expect(layout.points(fromFraction: 0.507, toFraction: 0.508) == [point, next])
+    #expect(layout.point(atFraction: -1).fraction == 0)
+    #expect(layout.point(atFraction: 2).fraction == 1)
+  }
+
   @Test("the C2 circuit lays out whole-route with every facility labeled")
   func laysOutC2CircuitInOneFrame() throws {
     let database = try loadDatabase()

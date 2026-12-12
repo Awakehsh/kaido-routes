@@ -95,6 +95,7 @@ struct WholeShutoJourneyEndingView: View {
             )
             .accessibilityIdentifier("whole-shuto-ending-search")
             .focused($searchFocused)
+            .onAppear { if query.isEmpty { searchFocused = true } }
             .submitLabel(.search)
             .onSubmit(search)
             .onChange(of: query) {

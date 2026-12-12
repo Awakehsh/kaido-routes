@@ -45,6 +45,29 @@ struct DestinationRouteChoice: Equatable {
   }
 }
 
+/// A route computed from a drifting fix starts on that fix by construction.
+/// Wait for two subsequent matches before speaking a replacement step.
+/// Retries in the same off-route episode share one status announcement.
+struct SurfaceRerouteSpeech {
+  private var matchesNeeded = 0
+  var isConfirming: Bool { matchesNeeded > 0 }
+
+  mutating func began() -> Bool {
+    let first = !isConfirming
+    matchesNeeded = 2
+    return first
+  }
+
+  mutating func missed() {
+    if isConfirming { matchesNeeded = 2 }
+  }
+
+  mutating func matched() -> Bool {
+    if isConfirming { matchesNeeded -= 1 }
+    return !isConfirming
+  }
+}
+
 /// A drive the map provider guides end to end. It has no Kaido `RoutePlan`
 /// and no release: the route, its steps and every reroute are the
 /// provider's. It shares the surface legs' rules: two off-route fixes before
@@ -87,6 +110,7 @@ final class ProviderGuidedDriveModel: ObservableObject {
   private let now: () -> Date
   private let driveID: String
   private var routeGeneration = 0
+  private var rerouteSpeech = SurfaceRerouteSpeech()
   private var noticeSequence = 0
   private var consecutiveOffRouteObservations = 0
   private var lastRerouteAt: Date?
@@ -206,7 +230,7 @@ final class ProviderGuidedDriveModel: ObservableObject {
       arrive()
       return
     }
-    scheduleStepSpeech(forceCurrentStep: false)
+    if rerouteSpeech.matched() { scheduleStepSpeech(forceCurrentStep: false) }
   }
 
   private static func arrivalRadius(_ floor: Double, _ horizontalAccuracyMeters: Double) -> Double {
@@ -237,6 +261,7 @@ final class ProviderGuidedDriveModel: ObservableObject {
   }
 
   private func noteOffRoute(at coordinate: ShutoCoordinate, timestamp: Date) {
+    rerouteSpeech.missed()
     consecutiveOffRouteObservations += 1
     // One sideways fix beside a tower is a mismeasurement, not a lost route.
     guard consecutiveOffRouteObservations >= Self.offRouteObservationsBeforeReroute else { return }
@@ -259,8 +284,7 @@ final class ProviderGuidedDriveModel: ObservableObject {
       self.routeGeneration += 1
       self.consecutiveOffRouteObservations = 0
       self.isOffRoute = false
-      self.announce(.leftRouteRerouting)
-      self.scheduleStepSpeech(forceCurrentStep: true)
+      if self.rerouteSpeech.began() { self.announce(.leftRouteRerouting) }
     }
   }
 

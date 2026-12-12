@@ -694,11 +694,12 @@ struct WholeShutoProductView: View {
           entryFacilityID: route.routePlan.entryFacilityID,
           currentCoordinate: isDriving ? model.currentCoordinate : nil,
           routeProgressFraction:
-            model.phase == .expressway ? model.progressFraction : nil,
+            model.phase == .expressway ? model.displayedRouteFraction : nil,
           isPositionEstimated: isTrackMapPositionEstimated,
           visibleBottomFraction: 1,
           routeDistanceMeters: route.distanceMeters,
-          showsJunction: model.activeJunctionInsetPrompt != nil,
+          showsJunction: model.nextReviewedJunctionPrompt != nil,
+          showsCurrentProgress: model.hasCurrentGuidancePosition && !model.isHoldingLivePosition,
           labelTopInsetOverride: 8,
           zoom: $trackMapZoom,
           pan: $trackMapPan,
@@ -813,6 +814,7 @@ struct WholeShutoProductView: View {
   }
 
   private var isTrackMapPositionEstimated: Bool {
+    if model.isConfirmingJunction { return true }
     switch model.positionState {
     case .tunnelEstimated, .networkDegraded, .routeInterrupted, .confirmingExit:
       return true
@@ -4319,12 +4321,32 @@ struct WholeShutoProductView: View {
       .padding(.horizontal, 16)
       .padding(.vertical, 10)
 
-      if !isLandscape, let prompt = model.activeJunctionInsetPrompt {
-        WholeShutoJunctionInset(
-          prompt: prompt,
-          distanceText: model.distanceToNextReviewedJunctionMeters.map(distanceLabel)
-        )
-        .allowsHitTesting(false)
+      if let prompt = model.approachingSign {
+        if let inset = model.activeJunctionInsetPrompt {
+          if !isLandscape {
+            WholeShutoJunctionInset(
+              prompt: inset, distanceText: model.distanceToNextReviewedJunctionMeters.map(distanceLabel)
+            )
+            .allowsHitTesting(false)
+          }
+        } else {
+          HStack(spacing: 8) {
+            Image(systemName: prompt.branchSide == .straight ? "arrow.up" :
+              (prompt.branchSide == .left ? "arrow.up.left" : "arrow.up.right"))
+              .foregroundStyle(KaidoInk.accentWarm)
+              .font(.headline)
+            Text(shieldLabel(prompt.outgoingRouteID)).junctionShield(color: routeColor(prompt.outgoingRouteID))
+            Text(verbatim: prompt.japaneseSignText)
+              .font(.headline)
+              .foregroundStyle(KaidoInk.textPrimary)
+              .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 16)
+          .padding(.bottom, 12)
+          .accessibilityElement(children: .combine)
+          .accessibilityIdentifier("whole-shuto-sign-preview")
+        }
       }
     }
     .background(KaidoInk.surfacePanel)
@@ -4358,20 +4380,30 @@ struct WholeShutoProductView: View {
             : "whole-shuto-next-junction"
         )
 
-      let distance = primaryGuidanceDistanceLabel
-      let size: CGFloat = isLandscape || dynamicTypeSize.isAccessibilitySize ? 34 : 54
-      let unitStart = distance.firstIndex(of: " ") ?? distance.endIndex
-      Text("\(distance[..<unitStart])\(Text(distance[unitStart...]).font(.system(size: size * 0.54, weight: .semibold)))")
-        .font(.system(size: size, weight: .bold))
-        .monospacedDigit()
-        .padding(.trailing, model.activeJunctionInsetPrompt == nil ? 0 : 48)
-        .foregroundStyle(KaidoInk.textPrimary)
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .accessibilityIdentifier("whole-shuto-guidance-distance")
+      if model.hasCurrentGuidancePosition {
+        let distance = primaryGuidanceDistanceLabel
+        let size: CGFloat = isLandscape || dynamicTypeSize.isAccessibilitySize ? 34 : 50
+        let unitStart = distance.firstIndex(of: " ") ?? distance.endIndex
+        Text("\(distance[..<unitStart])\(Text(distance[unitStart...]).font(.system(size: size * 0.54, weight: .semibold)))")
+          .font(.system(size: size, weight: .bold))
+          .monospacedDigit()
+          .padding(.trailing, model.activeJunctionInsetPrompt == nil ? 0 : 48)
+          .foregroundStyle(KaidoInk.textPrimary)
+          .lineLimit(1)
+          .minimumScaleFactor(0.7)
+          .accessibilityIdentifier("whole-shuto-guidance-distance")
+      }
 
       DrivingInstructionText(text: instructionTitle)
         .accessibilityIdentifier("whole-shuto-guidance-instruction")
+      if let detail = routeContextLine {
+        Text(detail)
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(KaidoInk.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.top, 4)
+          .accessibilityIdentifier("whole-shuto-route-context")
+      }
       if model.hasCurrentGuidancePosition,
         let original = model.activeSurfaceInstruction,
         original != model.surfaceInstruction(in: languageSettings.interfaceLocale)
@@ -4390,7 +4422,7 @@ struct WholeShutoProductView: View {
       speechControls
         .background(KaidoInk.surfaceRaised, in: Circle())
 
-      if let routeID = activeRouteShield, model.activeJunctionInsetPrompt == nil {
+      if let routeID = activeRouteShield, model.approachingSign == nil && model.hasCurrentGuidancePosition {
         Text(shieldLabel(routeID))
           .font(.system(size: 12, weight: .black, design: .rounded))
           .foregroundStyle(KaidoInk.onShield)
@@ -4650,7 +4682,10 @@ struct WholeShutoProductView: View {
   }
 
   private var instructionSymbol: String {
-    if !model.hasCurrentGuidancePosition { return "location.circle" }
+    if model.isConfirmingJunction { return "location.magnifyingglass" }
+    if !model.hasCurrentGuidancePosition { return "location.slash" }
+    if model.phase == .expressway, model.activeJunctionPrompt == nil,
+      model.nextReviewedJunctionPrompt != nil { return "road.lanes" }
     if model.isReroutingSurfaceRoute {
       return "arrow.triangle.2.circlepath"
     }
@@ -4677,6 +4712,10 @@ struct WholeShutoProductView: View {
   }
 
   private var instructionKicker: String {
+    if model.isConfirmingJunction {
+      return model.pendingBranchPlan.map(localizedJunctionName)
+        ?? copy.resolve(japanese: "分岐付近", simplifiedChinese: "分岔附近", english: "Near junction")
+    }
     if !model.hasCurrentGuidancePosition {
       return copy.resolve(japanese: "現在地", simplifiedChinese: "当前位置", english: "CURRENT POSITION")
     }
@@ -4701,19 +4740,7 @@ struct WholeShutoProductView: View {
         english: "ENTER THE EXPRESSWAY"
       )
     case .expressway:
-      if model.presentationProjection?.voice.stage == .prepare {
-        copy.resolve(japanese: "この先の分岐", simplifiedChinese: "前方分岔", english: "UPCOMING JUNCTION")
-      } else {
-      // Only a reviewed branch is "approaching a junction"; a mainline
-      // continuation keeps the ordinary upcoming-junction kicker.
-      model.activeJunctionInsetPrompt == nil
-        ? upcomingJunctionKicker
-        : copy.resolve(
-          japanese: "分岐に接近",
-          simplifiedChinese: "接近分岔",
-          english: "JUNCTION AHEAD"
-        )
-      }
+      upcomingJunctionKicker
     case .exitTransition:
       copy.resolve(
         japanese: "高速道路を退出",
@@ -4782,7 +4809,31 @@ struct WholeShutoProductView: View {
         english: "Enter \(routeLabel) from \(route.entryFacility.nameJA)"
       )
     case .expressway:
+      if model.activeJunctionPrompt == nil, let next = model.nextReviewedJunctionPrompt {
+        let road = shieldLabel(model.activeRouteID ?? next.incomingRouteID)
+        if model.approachingSign != nil {
+          let outgoing = shieldLabel(next.outgoingRouteID)
+          switch next.branchSide {
+          case .left:
+            return copy.resolve(japanese: "この先、左分岐 · \(outgoing)",
+              simplifiedChinese: "前方左分岔 · \(outgoing)", english: "Left fork ahead · \(outgoing)")
+          case .right:
+            return copy.resolve(japanese: "この先、右分岐 · \(outgoing)",
+              simplifiedChinese: "前方右分岔 · \(outgoing)", english: "Right fork ahead · \(outgoing)")
+          case .straight:
+            return copy.resolve(japanese: "本線を継続 · \(outgoing)",
+              simplifiedChinese: "前方沿主线 · \(outgoing)", english: "Mainline ahead · \(outgoing)")
+          }
+        }
+        return copy.resolve(japanese: "\(road) を道なりに", simplifiedChinese: "沿 \(road) 继续行驶",
+          english: "Continue on \(road)")
+      }
       if let prompt = displayedJunctionPrompt {
+        if prompt.branchSide == .straight {
+          let road = shieldLabel(prompt.outgoingRouteID)
+          return copy.resolve(japanese: "\(road) 本線を継続", simplifiedChinese: "沿 \(road) 主线继续行驶",
+            english: "Stay on the \(road) mainline")
+        }
         return prompt.localizedContent[languageSettings.interfaceLocale]?
           .displayText
           ?? "\(localizedJunctionName(prompt)): "
@@ -4838,6 +4889,32 @@ struct WholeShutoProductView: View {
     }
   }
 
+  private var routeContextLine: String? {
+    guard model.phase == .expressway, !isLandscape, !dynamicTypeSize.isAccessibilitySize else { return nil }
+    if !model.hasCurrentGuidancePosition {
+      if let plan = model.pendingBranchPlan {
+        let road = shieldLabel(plan.outgoingRouteID)
+        return copy.resolve(japanese: "予定経路 · \(road)  \(plan.japaneseSignText)",
+          simplifiedChinese: "计划路线 · \(road)  \(plan.japaneseSignText)",
+          english: "Planned · \(road)  \(plan.japaneseSignText)")
+      }
+      guard model.positionState == .tunnelEstimated else { return nil }
+      let names = model.junctionPrompts.filter { $0.progressFraction > model.progressFraction }
+        .prefix(2).map { $0.nameJA.replacingOccurrences(of: "JCT", with: "") }.joined(separator: " → ")
+      guard !names.isEmpty else { return nil }
+      return copy.resolve(japanese: "予定経路 · \(names)", simplifiedChinese: "计划途经 · \(names)",
+        english: "Planned · \(names)")
+    }
+    guard let next = model.approachingSign,
+      let following = model.followingJunctionPrompt,
+      let route = model.selectedRoute,
+      (following.progressFraction - next.progressFraction) * route.distanceMeters < 2_000
+    else { return nil }
+    let name = following.nameJA == next.nameJA
+      ? following.japaneseSignText : localizedJunctionName(following)
+    return copy.resolve(japanese: "その次 · \(name)", simplifiedChinese: "随后 · \(name)", english: "Then · \(name)")
+  }
+
   private var displayedJunctionPrompt: WholeShutoJunctionPrompt? {
     guard model.phase == .expressway, model.hasCurrentGuidancePosition else { return nil }
     return model.activeJunctionPrompt
@@ -4845,7 +4922,7 @@ struct WholeShutoProductView: View {
   }
 
   private var activeRouteShield: String? {
-    if let prompt = displayedJunctionPrompt {
+    if let prompt = model.activeJunctionPrompt {
       return prompt.outgoingRouteID
     }
     if model.phase == .expressway, let routeID = model.activeRouteID {
@@ -4875,6 +4952,10 @@ struct WholeShutoProductView: View {
         english: "RESTORED · "
       )
       : ""
+    if model.isConfirmingJunction {
+      return prefix + copy.resolve(japanese: "走行中の分岐を確認中", simplifiedChinese: "正在确认所处分支",
+        english: "Confirming your branch")
+    }
     switch model.positionState {
     case .resting:
       return prefix
@@ -4982,6 +5063,11 @@ struct WholeShutoProductView: View {
       }
     case .tunnelEstimated:
       if model.isLiveDrive {
+        if model.tunnelEstimateAtLimit {
+          return prefix + copy.resolve(
+            japanese: "トンネル内 · 推定停止、標識を確認", simplifiedChinese: "隧道内 · 推算已暂停，请看路牌",
+            english: "Tunnel · Estimate paused. Follow signs.")
+        }
         if model.liveLocationState == .available {
           return prefix
             + copy.resolve(
@@ -5126,6 +5212,7 @@ struct WholeShutoProductView: View {
   }
 
   private var positionStatusColor: Color {
+    if model.isConfirmingJunction { return KaidoInk.accentWarm }
     switch model.positionState {
     case .completed:
       return KaidoInk.accentCool
@@ -5186,6 +5273,7 @@ struct WholeShutoProductView: View {
   }
 
   private var remainingReferenceTimeLabel: String {
+    if model.phase == .expressway && !model.hasCurrentGuidancePosition { return "—" }
     guard let seconds = model.remainingPreviewDurationSeconds else {
       return "—"
     }
@@ -5225,6 +5313,10 @@ struct WholeShutoProductView: View {
   }
 
   private var journeyRemainingLabel: String {
+    if model.phase == .expressway && !model.hasCurrentGuidancePosition {
+      return copy.resolve(japanese: "残り時間・距離を確認中", simplifiedChinese: "剩余时间和距离待确认",
+        english: "Time and distance pending")
+    }
     let remaining = distanceLabel(
       model.remainingJourneyDistanceMeters ?? 0
     )
@@ -6869,18 +6961,17 @@ private struct WholeShutoGeographicMap: View {
         )
         if let progress = model.routeProgressGeometry {
           if progress.traveledCoordinates.count > 1 {
-            // What is behind the driver recedes instead of competing: the
-            // same line, dimmed, rather than a second colour of its own.
             MapPolyline(
               coordinates:
                 progress.traveledCoordinates.map(\.mapCoordinate)
             )
             .stroke(
-              KaidoInk.mapRouteDriving.opacity(0.32),
+              KaidoInk.textSecondary,
               style: StrokeStyle(
-                lineWidth: 7,
+                lineWidth: 4,
                 lineCap: .round,
-                lineJoin: .round
+                lineJoin: .round,
+                dash: [9, 7]
               )
             )
           }
@@ -6892,11 +6983,21 @@ private struct WholeShutoGeographicMap: View {
             .stroke(
               KaidoInk.mapRouteDriving,
               style: StrokeStyle(
-                lineWidth: 7,
+                lineWidth: 8,
                 lineCap: .round,
                 lineJoin: .round
               )
             )
+            if model.phase == .expressway, model.hasCurrentGuidancePosition, !model.isHoldingLivePosition {
+              let near = model.nearExpresswayCoordinates
+              if near.count > 1 {
+                MapPolyline(coordinates: near.map(\.mapCoordinate))
+                  .stroke(.white, style: StrokeStyle(lineWidth: 15, lineCap: .round, lineJoin: .round))
+                MapPolyline(coordinates: near.map(\.mapCoordinate))
+                  .stroke(KaidoInk.mapRouteDriving,
+                    style: StrokeStyle(lineWidth: 10, lineCap: .round, lineJoin: .round))
+              }
+            }
           }
         } else {
           MapPolyline(
@@ -7102,7 +7203,7 @@ private struct WholeShutoGeographicMap: View {
               model.positionState == .tunnelEstimated
                 || model.positionState == .routeInterrupted
                 || model.positionState == .confirmingExit
-                || model.isHoldingLivePosition
+                || model.isHoldingLivePosition || !model.hasCurrentGuidancePosition
                 ? KaidoInk.mapPositionDegraded : KaidoInk.mapRouteDriving
             )
             .rotationEffect(
@@ -7605,31 +7706,31 @@ private struct WholeShutoJunctionInset: View {
 
   var body: some View {
     let compact = verticalSizeClass == .compact || textSize.isAccessibilitySize
-    let layout = compact
-      ? AnyLayout(HStackLayout(spacing: 10))
-      : AnyLayout(VStackLayout(spacing: 12))
-    layout {
-      HStack(spacing: 8) {
-        Text(shieldLabel(prompt.incomingRouteID))
-          .junctionShield(color: routeColor(prompt.incomingRouteID))
-        Image(systemName: "arrow.right").font(.caption.weight(.semibold))
-        Text(shieldLabel(prompt.outgoingRouteID))
-          .junctionShield(color: routeColor(prompt.outgoingRouteID))
+    HStack(spacing: 12) {
+      junctionGraphic
+        .frame(width: compact ? 68 : 98, height: compact ? 60 : 82)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+      VStack(alignment: .leading, spacing: 5) {
+        HStack(spacing: 6) {
+          Text(shieldLabel(prompt.incomingRouteID))
+            .junctionShield(color: routeColor(prompt.incomingRouteID))
+          Image(systemName: "arrow.right").font(.caption.weight(.semibold))
+          Text(shieldLabel(prompt.outgoingRouteID))
+            .junctionShield(color: routeColor(prompt.outgoingRouteID))
+          if verticalSizeClass == .compact {
+            Text(localizedJunctionName).font(.caption.weight(.semibold))
+          }
+        }
         Text(verbatim: prompt.japaneseSignText)
-          .font(.system(size: compact ? 15 : 19, weight: .semibold))
+          .font(.system(size: compact ? 16 : 20, weight: .semibold))
           .foregroundStyle(KaidoInk.textPrimary)
           .fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 0)
-        Text(localizedJunctionName)
-          .font(.system(size: 14, weight: .medium))
-          .foregroundStyle(KaidoInk.textSecondary)
-          .fixedSize(horizontal: false, vertical: true)
       }
-      .padding(.horizontal, compact ? 8 : 16)
-      junctionGraphic
-        .frame(width: compact ? 80 : nil, height: compact ? 70 : 154)
+      Spacer(minLength: 0)
     }
-    .padding(.vertical, verticalSizeClass == .compact ? 8 : 0)
+    .padding(.horizontal, 16)
+    .padding(.bottom, 12)
+    .padding(.top, verticalSizeClass == .compact ? 12 : 0)
     .background(KaidoInk.surfacePanel)
     .clipShape(RoundedRectangle(cornerRadius: verticalSizeClass == .compact ? 16 : 0))
     .accessibilityElement(children: .combine)

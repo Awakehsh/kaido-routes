@@ -585,7 +585,15 @@ public final class GuidanceSpeechCoordinator {
       activeUtteranceID = utteranceID
       let ports = audioSession.currentRoute.outputs.map { $0.portType.rawValue }.joined(
         separator: ",")
-      os_log("Speech submitted; output ports: %{public}@", log: Self.log, type: .default, ports)
+      let kind: String
+      switch command.identity.anchorID {
+      case "JOURNEY_STATUS": kind = "status"
+      case "PROVIDER_SURFACE_STEP": kind = "surface"
+      case "PREPARE": kind = "prepare"
+      default: kind = "maneuver"
+      }
+      os_log("Speech submitted; output ports: %{public}@; type: %{public}@",
+        log: Self.log, type: .default, ports, kind)
       synthesizer.speak(utterance)
     }
 
@@ -813,6 +821,7 @@ public final class GuidanceSpeechCoordinator {
         forKey: utteranceID
       )
       activeUtteranceID = nil
+      os_log("Guidance cancelled by app", log: Self.log, type: .default)
       synthesizer.stopSpeaking(at: .immediate)
       deactivateAudioSession()
       if let identity {
@@ -835,12 +844,17 @@ public final class GuidanceSpeechCoordinator {
         return
       }
       let wasActive = activeUtteranceID == utteranceID
-      os_log("Speech callback completed; active: %d", log: Self.log, type: .default, wasActive)
+      let result = event(identity)
+      if case .didFinish = result {
+        os_log("Speech finished", log: Self.log, type: .default)
+      } else {
+        os_log("Speech cancelled by system", log: Self.log, type: .default)
+      }
       if wasActive {
         activeUtteranceID = nil
         deactivateAudioSession()
       }
-      eventHandler?(event(identity))
+      eventHandler?(result)
     }
 
     private func deactivateAudioSession() {

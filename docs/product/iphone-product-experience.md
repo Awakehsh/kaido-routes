@@ -381,11 +381,13 @@ closer — the same anchored pinch, double-tap, and clamped pan as the network
 diagram. While driving, the frame follows the current position at a closer
 zoom by default; any gesture hands the viewport to the driver and a recenter
 control returns it, with the whole-route frame one double-tap away. The next
-facility ahead of the position claims its plate first, and an IC or PA there
-carries its remaining route distance outside a junction inset. While an inset
-is visible, the maneuver distance has priority and the nearby facility keeps
-its name alone. The automatic viewport fits the route in the remaining space,
-respecting any manual pan or zoom. In landscape the instrument column (title, guidance
+facility ahead of the position claims its plate first. Its name stays visible
+without a competing distance while a reviewed junction is ahead. The camera
+keeps following the near section when the inset appears. The arrow follows
+the visible road ahead, with the remaining route drawn over repeated passes
+and a dashed stroke for the portion already driven. The geographic map
+separates the same portions and outlines the immediate route.
+In landscape the instrument column (title, guidance
 banner, and dock) sits on the leading edge and the map owns the remaining
 width at full height; portrait keeps the floating top bar and bottom dock. Off-route network appears
 only as quiet context or not at all. Repeated laps remain separate occurrences
@@ -502,10 +504,24 @@ The driving surface prioritizes:
 4. whole-route progress; and
 5. one safe finish action.
 
-The next reviewed decision is the primary visual even before its actor-owned
-voice or junction-inset threshold is reached. Its distance is the largest
-number on the driving surface, while the selected movement text and outgoing
-route shield remain directly adjacent. The lower instrument strip carries the
+Between decisions the banner names the current road and previews the
+distance to the next reviewed junction. Within 1.8 km a confirmed approach
+can preview the Japanese sign and the planned direction. Closely spaced
+junctions include a short look ahead. Confirmed mainline continuations keep
+the sign without inventing a side branch. The released maneuver remains
+the primary instruction when due.
+
+When the marker reaches a decision before its outgoing branch is confirmed,
+the old arrow, distance, repeat action, and inset retire together. The banner
+shows that confirmation is pending and labels the planned road separately.
+No following turn is inferred. A tunnel estimate can move both maps but
+cannot authorize an instruction. At its limit, the position stays visibly
+uncertain and distance and time estimates give way to the hold status.
+Full speech can announce a long tunnel before entry, provide occasional
+route context on long approaches, and remind the driver of prolonged signal
+loss. These are separate from the one-shot preparation and final prompts.
+
+The lower instrument strip carries the
 reference time remaining (the review's duration, scaled by progress),
 full-journey distance remaining, and one
 continuous route-thread progress rail. It must not promote the route's total

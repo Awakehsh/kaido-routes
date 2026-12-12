@@ -673,8 +673,14 @@ road step commands bound to the same exact RoutePlan. The model speaks the
 current step at surface-leg start, admits the next step once within 250 meters
 only after the current step has started,
 and gives each recalculated leg a new generation so a changed first step can be
-spoken. Refusal due to priority or unavailable audio does not consume an unplayed
-step. Each identity permits three start attempts, spaced at least two seconds
+spoken. A new route starts at the fix that prompted the recalculation. Both
+surface drivers require two consecutive subsequent fixes on the route before
+speaking a replacement step. Further misses restart that count. Repeated
+recalculations during the same unresolved deviation share one status notice.
+A non-imminent access or egress step lets the rerouting notice finish. Direct
+exit handoff speaks the first street step without starting an exit notice
+that would be cut off in the same update. Refusal due to priority or unavailable
+audio does not consume an unplayed step. Each identity permits three start attempts, spaced at least two seconds
 apart; a real interruption recovery opens a new attempt opportunity. Output
 occupancy expires after 30 seconds, with a typed timeout status. These are
 delivery bounds for short guidance, not road-authority or acoustic claims.
@@ -703,6 +709,16 @@ over or completes the drive, which speaks its own line. A lost
 position produces one notice per outage, and the 60-second cooldown belongs to
 the drive, so a lap swap does not reopen it. Muting drops a pending notice and
 a notice raised while muted is not queued, so unmuting never speaks old news.
+
+Full speech also provides orientation between maneuvers. Only a fresh HIGH
+admission on the active strict route can trigger a distance update about the
+next reviewed junction. It requires more than 1.5 km of approach and 90 seconds
+of quiet, at most once per 2 km band per outgoing occurrence. A preview of a
+continuous covered stretch of at least 1.5 km can speak 150–650 m before the
+portal after 12 seconds of quiet. These status messages yield to released
+maneuvers and never advance a guidance anchor. A recovery near a decision
+within 1.2 km leaves the audio channel to that decision. A notice clears
+from the pending slot as soon as speech starts, including during an outage.
 MapKit ordinary-road text retains its
 provider language, and the language settings explicitly disclose that boundary.
 For released expressway prompts, the iOS `AVSpeechGuidanceOutput` resolves only
@@ -750,7 +766,8 @@ stopped across audio notifications. The alternate WAV output also supports
 activation-based recovery and ignores callbacks from obsolete player objects.
 The Bluetooth lead-in remains at least 0.6 seconds after applying prosody.
 The `app.kaidoroutes` / `GuidanceAudio` system log records submission, synthesis
-start/completion, interruption, output port types, audio-session error codes,
+start, finish, app and system cancellation, cue category, interruption,
+output port types, audio-session error codes,
 playback deadline expiry and exhausted start retries.
 It does not record coordinates, spoken text, or Bluetooth device names.
 This implements reviewed-form delivery, scheduling, and lifecycle ownership;
@@ -2210,7 +2227,12 @@ The current iPhone path implements the presentation portion of steps 1, 2, 4,
 and 5 for snapshot-tagged tunnel/covered edges. `TunnelPositionEstimator` uses
 the last HIGH route distance, bounded speed, and disclosed speed uncertainty;
 the App caps it at the start of the next released junction-movement occurrence
-and freezes it after 45 seconds. The authoritative matcher progress and
+and freezes it after 45 seconds. Both maps use this same presentation
+fraction. At the limit the banner identifies the hold and removes precise
+distances. With full speech a continuing hold permits one positioning
+reminder per three minutes, with at least 30 seconds of quiet. The reminder
+makes no claim about the current road, distance, or next movement.
+The authoritative matcher progress and
 occurrence stay unchanged, so no prompt or route transition can be emitted from
 coasting. Core Motion and field-calibrated dead reckoning remain absent.
 

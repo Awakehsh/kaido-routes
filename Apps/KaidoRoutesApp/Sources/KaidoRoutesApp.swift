@@ -533,7 +533,7 @@ private struct WholeShutoPlanningLocationQualificationHost: View {
   }
 }
 
-/// One good fix at a fixed place, delivered when updates start.
+/// Keep the stationary car measured even when a slow UI test spans the stale-fix window.
 @MainActor
 private final class PreviewStationaryLocationSource: ForegroundNavigationLocationSource {
   weak var delegate: (any ForegroundNavigationLocationSourceDelegate)?
@@ -541,6 +541,7 @@ private final class PreviewStationaryLocationSource: ForegroundNavigationLocatio
   let accuracyAuthorization: CLAccuracyAuthorization = .fullAccuracy
   let supportsBackgroundNavigation = true
   private let coordinate: CLLocationCoordinate2D
+  private var updates: Task<Void, Never>?
 
   init(latitude: Double, longitude: Double) {
     coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
@@ -548,8 +549,25 @@ private final class PreviewStationaryLocationSource: ForegroundNavigationLocatio
 
   func requestWhenInUseAuthorization() {}
   func setBackgroundNavigationEnabled(_ enabled: Bool) {}
-  func stopUpdatingLocation() {}
+  func stopUpdatingLocation() {
+    updates?.cancel()
+    updates = nil
+  }
+
   func startUpdatingLocation() {
+    guard updates == nil else { return }
+    updates = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled, let self else { return }
+        self.deliverFix()
+      }
+    }
+    // The first fix can synchronously finish a drive that starts at its destination.
+    deliverFix()
+  }
+
+  private func deliverFix() {
     let fix = CLLocation(
       coordinate: coordinate, altitude: 0, horizontalAccuracy: 8, verticalAccuracy: 8,
       timestamp: Date())

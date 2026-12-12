@@ -172,6 +172,33 @@ delivery, and App Store distribution-signature qualification false. A callback a
 port prove that the technical route was active; they do not prove that a person
 heard, understood, or approved the sound.
 
+## Vehicle audio and competing apps
+
+Use the installed Release app on the owner's phone. Keep the car parked for
+pairing, changing outputs, taking a test call and touching either screen.
+For moving checks a passenger observes naturally occurring prompts. Record the
+build, iOS version, connection type and results without device names, raw
+audio, locations or call details.
+
+First listen to Settings → Voice and guidance → Preview voice on the phone
+and on the selected vehicle output. Then check actual navigation prompts.
+The preview and the drive use different audio options. A successful preview
+alone cannot establish how a drive interacts with music or spoken content.
+
+| Situation | Check |
+|---|---|
+| Bluetooth connects, disconnects and reconnects mid-prompt | The interrupted turn stays silent. The next current direction reaches the selected output once, including its first words. |
+| Music plays before and during guidance | Music continues at reduced level during the direction and returns to its prior level after completion, mute or early termination. |
+| A spoken-audio player is active | Record whether playback pauses for the direction and can resume afterwards. Check for overlapping speech and a player left paused. |
+| A call, Siri or another navigation app takes audio | Check that progress continues. A passed turn must stay silent after the interruption. Check that the next valid instruction is audible. |
+| Screen locks or another app takes the foreground | Check guidance and position continuity, then return to the same route. Ending guidance releases the output and never restarts speech on reconnection. |
+| Wired or wireless CarPlay audio is available | Repeat separately on each connection. Record audio routing separately from any CarPlay display or template support. |
+
+The simulator tests inject route-change and interruption notifications and
+check the audio options requested by the app. A second simulator app can
+exercise concurrent playback. Only a listening check on the actual route
+can establish vehicle volume, mixing, latency and clipping.
+
 ## Remaining device gates
 
 After this baseline passes, the exact default product build still needs

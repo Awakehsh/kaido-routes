@@ -118,8 +118,9 @@ The product distinguishes what is known from what is still unconfirmed:
   on such a branch — or on a traversal of the plan the car has already driven
   past, as when it misses the exit of a loop — can end strict-route navigation.
   Each fix must clear every road of the plan the car can still be on by more
-  than three times its reported accuracy for a high-confidence match, four
-  times otherwise (5 m accuracy floor). The car follows a released detour if one exists,
+  than three times its reported accuracy (5 m floor). Uncertain matches
+  need four times that accuracy except at the final exit, where roads may
+  separate only briefly. The car follows a released detour if one exists,
   otherwise the route is interrupted and only an admitted fix on a later
   occurrence of the same plan resumes it. No U-turn, reversal or nearby exit
   is invented. A match farther ahead of admitted progress than 40 m/s since

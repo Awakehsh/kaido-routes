@@ -851,6 +851,10 @@ public actor NavigationSession {
       return
     } else {
       let accuracy = max(5, observation.horizontalAccuracyMeters)
+      // Correlated drift can put uncertain fixes on a parallel road beyond
+      // three reported radii. Keep the existing margin on a clear match
+      // and at the exit, where the last choice can separate only briefly.
+      let clearance = (estimate.confidence == .high || isPastLastChoice ? 3 : 4) * accuracy
       guard let directedEdgeID = estimate.directedEdgeID,
         let distance = estimate.distanceMeters,
         distance <= 3 * accuracy,
@@ -858,12 +862,8 @@ public actor NavigationSession {
           || !onlyOnReachableBranches
             && (isBehindProgress(estimate)
               || isOnRoadLeftAtLastChoice(estimate, observation: observation)),
-        // Correlated drift can put two uncertain fixes on a parallel road
-        // beyond three reported radii. A HIGH match pins the branch within
-        // one radius and may be the only clear stretch before the roads meet.
         isClearOfRemainingPlan(
-          edgeDistancesMeters,
-          clearanceMeters: (estimate.confidence == .high ? 3 : 4) * accuracy
+          edgeDistancesMeters, clearanceMeters: max(clearance, distance + accuracy)
         ),
         // A fix scattered onto a road beside the plan or across it, even the
         // opposite carriageway, is matched there while the car drives on: a
@@ -930,6 +930,13 @@ public actor NavigationSession {
     )
   }
 
+  // Beside an exit ramp the matcher can reach the last choice before
+  // admitted progress does. Both the exit and a missed exit must see it.
+  private var isPastLastChoice: Bool {
+    guard let routeEnd, let currentIndex = engine.snapshot.currentOccurrenceIndex else { return false }
+    return max(currentIndex, lastMatchedOccurrenceIndex ?? currentIndex) >= routeEnd.exitSideStartIndex
+  }
+
   /// Progress can run down the exit ahead of a car that drove on past it,
   /// along a ramp beside the road it leaves (Angyo's beside Route S1), and
   /// the matcher then no longer counts that road as one the car can be on.
@@ -946,9 +953,7 @@ public actor NavigationSession {
       let directedEdgeID = estimate.directedEdgeID,
       let course = observation.courseDegrees,
       let courseAccuracy = observation.courseAccuracyDegrees,
-      let currentIndex = engine.snapshot.currentOccurrenceIndex,
-      max(currentIndex, lastMatchedOccurrenceIndex ?? currentIndex)
-        >= routeEnd.exitSideStartIndex,
+      isPastLastChoice,
       !routeEnd.isAlongExit(observation.coordinate),
       !isOnActiveRecoveryPath(directedEdgeID)
     else { return false }
@@ -1290,12 +1295,6 @@ public actor NavigationSession {
     guard let routeEnd,
       let currentIndex = engine.snapshot.currentOccurrenceIndex
     else { return }
-    // Parallel exit ramps can withhold admitted progress past the last
-    // choice; the matcher's own placement there is enough to look for the
-    // car having taken the exit.
-    let isPastLastChoice =
-      max(currentIndex, lastMatchedOccurrenceIndex ?? currentIndex)
-      >= routeEnd.exitSideStartIndex
     guard isPastLastChoice || continuesPastRouteEnd else {
       exitRun = nil
       return
@@ -1852,9 +1851,7 @@ public actor NavigationSession {
       return false
     }
     if recoveryBeganPastLastChoice == nil {
-      recoveryBeganPastLastChoice =
-        max(currentIndex, lastMatchedOccurrenceIndex ?? currentIndex)
-        >= routeEnd.exitSideStartIndex
+      recoveryBeganPastLastChoice = isPastLastChoice
     }
     guard recoveryBeganPastLastChoice == true,
       engine.snapshot.recovery.status == .unavailable,

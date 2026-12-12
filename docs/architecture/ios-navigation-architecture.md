@@ -1015,10 +1015,12 @@ edge to match. A deviation needs two consecutive fixes, no more than three
 seconds apart. Each fix must lie within three accuracy radii of a reachable
 off-plan edge or a traversal more than the longitudinal window behind admitted
 progress. It must clear every remaining road in that window or ahead,
-including the road the exit leads onto, by more than three radii for a HIGH
-match and four for a MEDIUM or LOW match. The radius is the reported
-horizontal accuracy with a 5 m floor. The wider separation for uncertain
-matches accounts for correlated drift when the receiver understates its error.
+including the road the exit leads onto, by more than three radii and be
+nearer its matched road by more than one radius. The radius is the reported
+horizontal accuracy with a 5 m floor. Before the last exit choice, MEDIUM
+and LOW matches need four radii of clearance to account for correlated
+drift. The exit keeps the three-radius rule once either admitted progress
+or the matcher reaches that choice, since the roads can part only briefly.
 A fix beyond every corridor road continues a run that names a road. It starts one from the off-plan road the matcher
 placed the car on in the last 30 s once 100 m from every road of the plan it
 can be on, or by itself once farther from all of them than twice its

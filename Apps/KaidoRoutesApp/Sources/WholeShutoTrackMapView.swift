@@ -27,6 +27,7 @@ struct WholeShutoTrackMapView: View {
   /// dock; the whole route must fit inside it at base zoom.
   let visibleBottomFraction: Double
   var routeDistanceMeters: Double = 0
+  var showsJunction = false
   /// Overrides the top strip where plates never place; portrait derives it
   /// from the floating banner, landscape needs almost none.
   var labelTopInsetOverride: Double? = nil
@@ -218,6 +219,14 @@ struct WholeShutoTrackMapView: View {
           )
         }
       }
+      .onChange(of: showsJunction) {
+        guard !userAdjustedViewport else { return }
+        followPosition(fit: fit, width: width, visibleHeight: visibleHeight)
+      }
+      .onChange(of: geometry.size) {
+        guard !userAdjustedViewport else { return }
+        followPosition(fit: fit, width: width, visibleHeight: visibleHeight)
+      }
       .onChange(of: currentCoordinate?.latitude) {
         guard !userAdjustedViewport else { return }
         followPosition(
@@ -263,7 +272,22 @@ struct WholeShutoTrackMapView: View {
     width: Double,
     visibleHeight: Double
   ) {
-    guard let position = currentTrackPosition else { return }
+    guard let position = currentTrackPosition, fit > 0 else { return }
+    if showsJunction {
+      // Fit the track itself in the shorter space under the inset, leaving
+      // the sides free for the IC and junction labels.
+      var bounds = CGRect.null
+      for point in layout.trackPoints {
+        bounds = bounds.union(CGRect(x: point.x, y: point.y, width: 0, height: 0))
+      }
+      let scale = min((width - 152) / max(1, bounds.width), (visibleHeight - 76) / max(1, bounds.height))
+      zoom = max(Self.minimumZoom, min(Self.maximumZoom, scale / fit))
+      pan = CGSize(
+        width: (RouteTrackMapLayout.designWidth / 2 - bounds.midX) * fit * zoom,
+        height: (RouteTrackMapLayout.designHeight / 2 - bounds.midY) * fit * zoom
+      )
+      return
+    }
     let followZoom = Self.followZoom
     let centerX =
       (width - RouteTrackMapLayout.designWidth * fit * followZoom) / 2
@@ -476,29 +500,6 @@ struct WholeShutoTrackMapView: View {
       )
     )
 
-    // Neon underglow on the remaining route, then span colors: traveled
-    // stays visible but quiet, remaining is lit.
-    context.drawLayer { layer in
-      layer.addFilter(.blur(radius: 5))
-      for span in spans {
-        let remainingStart = max(span.startFraction, traveled)
-        guard remainingStart < span.endFraction else { continue }
-        layer.stroke(
-          path(
-            layout.points(
-              fromFraction: remainingStart,
-              toFraction: span.endFraction
-            )
-          ),
-          with: .color(spanColor(span).opacity(0.5)),
-          style: StrokeStyle(
-            lineWidth: 13 * weightScale,
-            lineCap: .round,
-            lineJoin: .round
-          )
-        )
-      }
-    }
     for span in spans {
       let traveledEnd = min(span.endFraction, traveled)
       if span.startFraction < traveledEnd {
@@ -531,11 +532,6 @@ struct WholeShutoTrackMapView: View {
         )
       }
     }
-    // Direction chevrons along the remaining route. They ride on top of the
-    // route colour rather than punching through it: a near-black chevron on
-    // a 5pt line removes most of the line's width and chops the route into
-    // visible pieces, so the mark is lighter than the line and narrower than
-    // it, and sits far enough apart to read as motion instead of a dash.
     var chevronFraction = traveled + 0.05
     while chevronFraction < 0.975 {
       let point = layout.point(atFraction: chevronFraction)
@@ -550,17 +546,16 @@ struct WholeShutoTrackMapView: View {
         layer.rotate(by: .degrees(heading))
         layer.stroke(
           chevron,
-          with: .color(Color.white.opacity(0.92)),
+          with: .color(Palette.background),
           style: StrokeStyle(
             lineWidth: 1.3, lineCap: .round, lineJoin: .round
           )
         )
       }
-      chevronFraction += 0.09 / min(zoom, 2.2)
+      chevronFraction += 0.12 / min(zoom, 2.2)
     }
 
-    // Checkered start grid across the carriageway at the entrance,
-    // matching the network diagram's circuit-sheet language.
+    // Checkered start grid across the carriageway at the entrance.
     if let entrance = layout.facilityMarks.first(
       where: { $0.id == entryFacilityID }
     ) {
@@ -597,8 +592,8 @@ struct WholeShutoTrackMapView: View {
     let topInset =
       labelTopInsetOverride ?? (currentCoordinate == nil ? 96.0 : 200.0)
     func claim(_ rect: CGRect) -> Bool {
-      guard rect.minX > -30, rect.maxX < width + 30,
-        rect.minY > topInset, rect.maxY < visibleHeight + 16
+      guard rect.minX >= 0, rect.maxX <= width,
+        rect.minY > topInset, rect.maxY <= visibleHeight
       else { return false }
       guard !occupied.contains(where: { $0.intersects(rect) }) else {
         return false
@@ -644,7 +639,7 @@ struct WholeShutoTrackMapView: View {
       let isNext = mark.id == nextMark?.id
       let name = mark.nameJA.replacingOccurrences(of: "JCT・", with: "・")
       let title: String
-      if isNext, mark.kind != .junction, routeDistanceMeters > 0 {
+      if isNext, !showsJunction, mark.kind != .junction, routeDistanceMeters > 0 {
         let remaining =
           (mark.fraction - traveled) * routeDistanceMeters
         title = "\(distanceText(remaining)) \(name)"
@@ -665,7 +660,7 @@ struct WholeShutoTrackMapView: View {
             x: originX, y: center.y - 10, width: plateWidth, height: 20
           )
         )
-        if isNext {
+        if isNext || showsJunction {
           for verticalOffset in [-30.0, 30.0, -52.0, 52.0] {
             candidates.append(
               CGRect(

@@ -86,6 +86,9 @@ struct WholeShutoProductView: View {
   @StateObject private var placeSearch: WholeShutoPlaceSearchController
   @StateObject private var savedRoutes: SavedRouteLibraryModel
   @State private var showsSettings = false
+  @State private var showsCircuitList = false
+  @State private var previewCircuitID: String? = ShutoCircuitDefinition.bundled.first?.id
+  @State private var planningContentHeight: CGFloat = 0
   @State private var showsRouteCustomization = false
   @State private var showsJourneyReview = false
   @State private var showsJourneyEnding = false
@@ -187,12 +190,10 @@ struct WholeShutoProductView: View {
     }
     .sheet(isPresented: $showsRouteCustomization) {
       WholeShutoCustomRouteSheet(model: model)
-        .environment(\.colorScheme, .dark)
     }
     .sheet(isPresented: $showsJourneyEnding) {
       WholeShutoJourneyEndingView(model: model, placeSearch: placeSearch)
         .environment(\.kaidoInterfaceLocale, languageSettings.interfaceLocale)
-        .environment(\.colorScheme, .dark)
     }
     .sheet(isPresented: $showsJourneyReview) {
       WholeShutoJourneyReviewView(
@@ -202,11 +203,9 @@ struct WholeShutoProductView: View {
         placeSearch: placeSearch,
         onStartLiveDrive: beginLiveDrive
       )
-      .environment(\.colorScheme, .dark)
     }
     .sheet(isPresented: $showsSavedRoutes) {
       savedRouteLibrarySheet
-        .environment(\.colorScheme, .dark)
     }
     .sheet(isPresented: $showsDriveHistory) {
       NavigationStack {
@@ -227,6 +226,9 @@ struct WholeShutoProductView: View {
         result,
         into: savedRoutes
       )
+    }
+    .sheet(isPresented: $showsCircuitList) {
+      circuitList
     }
     .sheet(isPresented: $showsSettings) {
       WholeShutoSettingsView(
@@ -473,11 +475,15 @@ struct WholeShutoProductView: View {
               Group {
                 if !isDriving, model.phase != .completed {
                   if isPlanningDockExpanded {
+                    let limit = geometry.size.height / 2
                     ScrollView {
                       dockContent
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                          planningContentHeight = $0
+                        }
                     }
                     .scrollIndicators(.hidden)
-                    .frame(maxHeight: geometry.size.height / 2)
+                    .frame(height: planningContentHeight > 0 ? min(planningContentHeight, limit) : limit)
                   } else {
                     dockContent
                   }
@@ -485,26 +491,15 @@ struct WholeShutoProductView: View {
                   dockContent
                 }
               }
+              .background(alignment: .bottom) {
+                KaidoInk.surfacePanel.frame(height: geometry.safeAreaInsets.bottom)
+                  .offset(y: geometry.safeAreaInsets.bottom)
+              }
               .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                 portraitDockHeight = $0
               }
             }
           }
-        }
-
-        if let prompt = model.activeJunctionInsetPrompt {
-          VStack {
-            Spacer()
-            WholeShutoJunctionInset(
-              prompt: prompt,
-              distanceText:
-                model.distanceToNextReviewedJunctionMeters.map(distanceLabel)
-            )
-              .padding(.horizontal, 14)
-              .padding(.bottom, 142)
-              .transition(.move(edge: .bottom).combined(with: .opacity))
-          }
-          .allowsHitTesting(false)
         }
 
         #if DEBUG
@@ -612,7 +607,6 @@ struct WholeShutoProductView: View {
         SeparatelyEvaluatedView { planningDock }
       }
     }
-    .environment(\.colorScheme, .dark)
   }
 
   private var liveResumeBanner: some View {
@@ -702,13 +696,18 @@ struct WholeShutoProductView: View {
           routeProgressFraction:
             model.phase == .expressway ? model.progressFraction : nil,
           isPositionEstimated: isTrackMapPositionEstimated,
-          visibleBottomFraction: mapVisibleBottomFraction,
+          visibleBottomFraction: 1,
           routeDistanceMeters: route.distanceMeters,
-          labelTopInsetOverride: isLandscape ? 12 : nil,
+          showsJunction: model.activeJunctionInsetPrompt != nil,
+          labelTopInsetOverride: 8,
           zoom: $trackMapZoom,
           pan: $trackMapPan,
           userAdjustedViewport: $trackMapUserAdjustedViewport
         )
+        .clipped()
+        .padding(.top, topInset)
+        .padding(.bottom, bottomInset)
+        .background(KaidoInk.surface)
       } else if let overview = WholeShutoNetworkOverviewCatalog.layout(
         for: model.database
       ) {
@@ -717,7 +716,8 @@ struct WholeShutoProductView: View {
           visibleBottomFraction: mapVisibleBottomFraction,
           initialZoom: networkOverviewInitialZoom,
           overlay: planningOverlay(for: overview),
-          labelTopInset: isLandscape ? 12 : 96
+          labelTopInset: isLandscape ? 12 : max(96, topInset),
+          bottomInset: bottomInset
         )
       } else {
         WholeShutoNetworkDiagram(
@@ -745,10 +745,20 @@ struct WholeShutoProductView: View {
   ) -> WholeShutoNetworkOverviewView.PlanningOverlay {
     guard model.phase == .planning else { return .init() }
     var overlay = WholeShutoNetworkOverviewView.PlanningOverlay()
-    if let circuit = model.selectedCircuit {
-      overlay.highlightedRouteIDs = circuit.memberRouteIDs
-    } else if let route = model.selectedRoute {
-      overlay.highlightedRouteIDs = Set(route.routeIDsInOrder)
+    if isPlanningDockExpanded, !showsDestinationComposer, model.destinationRouteChoice == nil,
+      let circuit = model.selectedCircuit ?? model.bundledCircuits.first(where: { $0.id == previewCircuitID })
+    {
+      let paired = model.selectedCircuit != nil && !model.isResolvingCircuitPairing
+        && model.circuitEntryFacilityID != nil
+      let coordinates = paired
+        ? model.circuitPairingCoordinates : model.circuitPreviewsByID[circuit.id]?.coordinates ?? []
+      overlay.course = coordinates.map {
+        layout.projection.project(.init(latitude: $0.latitude, longitude: $0.longitude))
+      }
+      if !overlay.course.isEmpty {
+        overlay.courseName = circuit.displayName(for: languageSettings.interfaceLocale)
+        overlay.highlightedRouteIDs = circuit.memberRouteIDs
+      }
     }
     if let snapshot = planningLocation.snapshot {
       overlay.currentPosition = layout.projection.project(
@@ -758,6 +768,7 @@ struct WholeShutoProductView: View {
         )
       )
     }
+    guard !model.isResolvingCircuitPairing else { return overlay }
     if let entry = model.circuitEntryFacility {
       overlay.entranceMark = .init(
         point: layout.projection.project(
@@ -824,26 +835,43 @@ struct WholeShutoProductView: View {
 
   private var topBar: some View {
     VStack(spacing: 8) {
-      VStack(spacing: 6) {
-        HStack(alignment: .top, spacing: 10) {
-          topBarBackButton
+      HStack(spacing: 8) {
+        topBarBackButton
+        if model.phase == .planning, model.selectedCircuit != nil {
+          circuitBackButton
+        } else if !isActiveNavigation {
           topBarTitle
-          Spacer(minLength: 8)
-          VStack(alignment: .trailing, spacing: 6) {
-            topBarUtilityButtons
-            mapModeControl
-              .fixedSize(horizontal: true, vertical: false)
-          }
         }
+        Spacer(minLength: 0)
+        mapModeControl
+        topBarUtilityButtons
       }
-
       if isActiveNavigation {
         instructionBanner
       }
     }
     .padding(.horizontal, 14)
     .padding(.top, 7)
-    .environment(\.colorScheme, .dark)
+  }
+
+  private var circuitBackButton: some View {
+    Button {
+      showsCircuitAlternatives = false
+      showsCircuitExits = false
+      circuitExitQuery = ""
+      model.clearCircuitDraft()
+    } label: {
+      Label(allRoutesLabel, systemImage: "chevron.left")
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .background(.regularMaterial, in: Capsule())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("whole-shuto-circuit-back")
   }
 
   @ViewBuilder
@@ -881,16 +909,14 @@ struct WholeShutoProductView: View {
 
   private var topBarTitle: some View {
     Text("KAIDO")
-      .font(.headline.weight(.black))
-      .fontDesign(.rounded)
-      .tracking(1.7)
+      .font(.system(size: 19, weight: .black).width(.expanded).italic())
+      .tracking(1.1)
       .foregroundStyle(KaidoInk.textPrimary)
       .dynamicTypeSize(...DynamicTypeSize.large)
       .accessibilityIdentifier("whole-shuto-brand")
       .fixedSize()
-      .padding(.horizontal, 9)
-      .padding(.vertical, 6)
-      .background(KaidoInk.surface.opacity(0.94), in: RoundedRectangle(cornerRadius: 10))
+      .padding(.horizontal, 5)
+      .shadow(color: KaidoInk.surface, radius: 3)
   }
 
   private var topBarUtilityButtons: some View {
@@ -933,15 +959,10 @@ struct WholeShutoProductView: View {
   }
 
   private var mapModeControl: some View {
-    let layout =
-      usesExpandedTextLayout && !dynamicTypeSize.isAccessibilitySize
-      ? AnyLayout(VStackLayout(spacing: 0))
-      : AnyLayout(HStackLayout(spacing: 0))
-
-    return layout {
+    HStack(spacing: 0) {
       mapModeButton(
         .network,
-        symbol: "point.3.connected.trianglepath.dotted",
+        symbol: "square.3.layers.3d",
         label: copy.resolve(
           japanese: "ルート図",
           simplifiedChinese: "路线图",
@@ -958,19 +979,8 @@ struct WholeShutoProductView: View {
         )
       )
     }
-    .padding(3)
-    .background(KaidoInk.surfaceRaised.opacity(0.95))
-    .clipShape(
-      RoundedRectangle(
-        cornerRadius: usesExpandedTextLayout ? 12 : 999
-      )
-    )
-    .overlay {
-      RoundedRectangle(
-        cornerRadius: usesExpandedTextLayout ? 12 : 999
-      )
-        .stroke(KaidoInk.divider, lineWidth: 1)
-    }
+    .background(.regularMaterial, in: Capsule())
+    .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
   }
 
   private func mapModeButton(
@@ -981,31 +991,15 @@ struct WholeShutoProductView: View {
     Button {
       model.mapMode = mode
     } label: {
-      HStack(spacing: 4) {
-        Image(systemName: symbol)
-        if !dynamicTypeSize.isAccessibilitySize { Text(label) }
-      }
-      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-      .font(.caption.weight(.black))
-      .fontDesign(.rounded)
-      .foregroundStyle(
-        model.mapMode == mode
-          ? KaidoInk.surface
-          : KaidoInk.textQuiet
-      )
-      .padding(.horizontal, 9)
-      .frame(minWidth: 44, minHeight: 44)
-      .background(
-        model.mapMode == mode
-          ? KaidoInk.accentWarm
-          : KaidoInk.surfaceRaised
-      )
-      .clipShape(Capsule())
-      .contentShape(Capsule())
+      Image(systemName: symbol)
+        .font(.system(size: 17, weight: .semibold))
+        .foregroundStyle(model.mapMode == mode ? KaidoInk.textPrimary : KaidoInk.textQuiet)
+        .frame(width: 44, height: 44)
+        .background(model.mapMode == mode ? KaidoInk.surfaceRaised : .clear, in: Circle())
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .frame(minWidth: 44, minHeight: 44)
-    .contentShape(Capsule())
+    .accessibilityAddTraits(model.mapMode == mode ? .isSelected : [])
     .accessibilityLabel(label)
     .accessibilityIdentifier("whole-shuto-map-\(mode.rawValue.lowercased())")
   }
@@ -1026,8 +1020,8 @@ struct WholeShutoProductView: View {
     .background(KaidoInk.surfacePanel)
     .clipShape(
       UnevenRoundedRectangle(
-        topLeadingRadius: 20,
-        topTrailingRadius: 20
+        topLeadingRadius: 30,
+        topTrailingRadius: 30
       )
     )
     .shadow(color: .black.opacity(0.16), radius: 18, y: -3)
@@ -1048,12 +1042,6 @@ struct WholeShutoProductView: View {
       Capsule()
         .fill(KaidoInk.textSecondary.opacity(0.72))
         .frame(width: 42, height: 5)
-      Image(
-        systemName: isPlanningDockExpanded
-          ? "chevron.down" : "chevron.up"
-      )
-      .font(.system(size: 10, weight: .black))
-      .foregroundStyle(KaidoInk.textQuiet)
     }
     .frame(maxWidth: .infinity, minHeight: 44)
     .contentShape(Rectangle())
@@ -1209,16 +1197,15 @@ struct WholeShutoProductView: View {
         circuitExperienceSection
       }
 
-      HStack(spacing: 8) {
-        if !showsDestinationComposer {
-          // The origin chip stays on the home even while the destination
-          // composer is collapsed.
+      if model.selectedCircuit != nil && !showsDestinationComposer {
+        HStack(spacing: 24) {
           planningLocationButton
+          optionalDestinationDivider
         }
-        optionalDestinationDivider
       }
 
       if showsDestinationComposer {
+        optionalDestinationDivider
         journeySearchComposer
       }
 
@@ -1231,45 +1218,50 @@ struct WholeShutoProductView: View {
       && (focusedPlanningField != nil || placeSearch.state != .idle)
   }
 
-  /// The home leads with the route experience, not a destination field.
-  private var circuitExperienceSection: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text(
-        copy.resolve(
-          japanese: "ルートを選ぶ",
-          simplifiedChinese: "选择路线",
-          english: "CHOOSE A ROUTE"
-        )
-      )
-      .font(.system(size: 11, weight: .bold))
-      .foregroundStyle(.secondary)
+  private var allRoutesLabel: String {
+    copy.resolve(japanese: "ルート一覧", simplifiedChinese: "全部路线", english: "All routes")
+  }
 
+  private var circuitExperienceSection: some View {
+    VStack(spacing: 10) {
       if let circuit = model.selectedCircuit {
         selectedCircuitPanel(circuit)
       } else {
-        let fullWidthCards = dynamicTypeSize.isAccessibilitySize
+        HStack {
+          if !showsDestinationComposer { planningLocationButton }
+          Spacer()
+          Button { showsCircuitList = true } label: {
+            Label(allRoutesLabel, systemImage: "list.bullet")
+              .font(.subheadline.weight(.semibold))
+              .frame(minHeight: 44)
+              .contentShape(Rectangle())
+          }
+          .accessibilityIdentifier("whole-shuto-all-routes")
+        }
+        .buttonStyle(.plain)
+
         ScrollView(.horizontal, showsIndicators: false) {
-          HStack(alignment: .top, spacing: 10) {
+          HStack(alignment: .top, spacing: 0) {
             ForEach(model.bundledCircuits) { circuit in
               circuitCard(circuit)
-                .containerRelativeFrame(.horizontal) { width, _ in fullWidthCards ? width : 288 }
+                .containerRelativeFrame(.horizontal)
+                .id(circuit.id)
             }
           }
-          .scrollTargetLayout(isEnabled: fullWidthCards)
+          .scrollTargetLayout()
         }
-        .scrollTargetBehavior(.viewAligned)
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $previewCircuitID, anchor: .center)
+        .accessibilityIdentifier("whole-shuto-catalog")
 
-        // What the numbers are and are not, in one line. The sentence this
-        // replaces spent its second half explaining what a reference value
-        // excludes — prose the driver reads once and never again.
-        Text(copy.resolve(
-          japanese: "高速区間のみの目安",
-          simplifiedChinese: "仅高速路段 · 估算",
-          english: "Expressway only · estimate"
-        ))
-        .font(KaidoType.caption)
-        .foregroundStyle(KaidoInk.textQuiet)
-
+        HStack(spacing: 6) {
+          ForEach(model.bundledCircuits) { circuit in
+            Capsule()
+              .fill(circuit.id == previewCircuitID ? KaidoInk.accentWarm : KaidoInk.divider)
+              .frame(width: circuit.id == previewCircuitID ? 18 : 6, height: 6)
+          }
+        }
+        .accessibilityHidden(true)
         homeEntryRow
       }
     }
@@ -1277,15 +1269,45 @@ struct WholeShutoProductView: View {
     .accessibilityIdentifier("whole-shuto-circuit-experiences")
   }
 
-  /// The three ways into the product that are not a catalog course. They were
-  /// three full-width rows — about 140pt of dock for taps the driver makes
-  /// rarely, stacked directly under the course they are not. One row of three
-  /// gives that height back to the map and still leaves every target far
-  /// above 44pt.
-  ///
-  /// The visible captions are short enough to fit a third of the width; each
-  /// tile keeps the full wording as its accessibility label, which is both
-  /// what VoiceOver should read and what the UI tests select on.
+  private var circuitList: some View {
+    NavigationStack {
+      List(model.bundledCircuits) { circuit in
+        Button {
+          previewCircuitID = circuit.id
+          showsCircuitList = false
+        } label: {
+          HStack {
+            if let preview = model.circuitPreviewsByID[circuit.id] {
+              circuitThumbnail(preview.points)
+                .overlay(alignment: .topTrailing) { circuitKindBadge(circuit) }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+              Text(circuit.displayName(for: languageSettings.interfaceLocale))
+                .font(.headline)
+              circuitDifferentiator(circuit)
+            }
+            Spacer()
+            if circuit.id == previewCircuitID {
+              Image(systemName: "checkmark").foregroundStyle(KaidoInk.accentWarm)
+            }
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("whole-shuto-list-\(circuit.id)")
+      }
+      .navigationTitle(allRoutesLabel)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(copy.resolve(japanese: "閉じる", simplifiedChinese: "关闭", english: "Close")) {
+            showsCircuitList = false
+          }
+        }
+      }
+    }
+  }
+
   private var homeEntryRow: some View {
     let layout = dynamicTypeSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(spacing: KaidoSpace.sm))
@@ -1300,7 +1322,7 @@ struct WholeShutoProductView: View {
           simplifiedChinese: "已保存路线",
           english: "SAVED ROUTES"
         ),
-        tint: KaidoInk.accentCool,
+        tint: KaidoInk.textSecondary,
         identifier: "whole-shuto-saved-routes",
         value: "\(savedRoutes.records.count)",
         action: {
@@ -1310,8 +1332,8 @@ struct WholeShutoProductView: View {
           showsSavedRoutes = true
         }
       ) {
-        Image(systemName: "bookmark.fill")
-          .font(.system(size: 14, weight: .black))
+        Image(systemName: "bookmark")
+          .font(.system(size: 19, weight: .medium))
           .overlay(alignment: .topTrailing) {
             // Zero saved routes is not news; the badge appears once there is
             // something to count.
@@ -1336,13 +1358,13 @@ struct WholeShutoProductView: View {
           simplifiedChinese: "行程记录",
           english: "Drive history"
         ),
-        tint: KaidoInk.accentCool,
+        tint: KaidoInk.textSecondary,
         identifier: "whole-shuto-drive-history-open",
         value: nil,
         action: { showsDriveHistory = true }
       ) {
         Image(systemName: "clock.arrow.circlepath")
-          .font(.system(size: 14, weight: .black))
+          .font(.system(size: 19, weight: .medium))
       }
 
       homeEntryTile(
@@ -1364,7 +1386,7 @@ struct WholeShutoProductView: View {
             simplifiedChinese: "自定义 · 指定入口和出口",
             english: "CUSTOM · EXACT ENTRY AND EXIT"
           ),
-        tint: KaidoInk.textQuiet,
+        tint: KaidoInk.textSecondary,
         identifier: "whole-shuto-custom-from-home",
         value: nil,
         isEnabled: !waitsForCustomRouteLocation,
@@ -1377,9 +1399,10 @@ struct WholeShutoProductView: View {
             .frame(height: 17)
         } else {
           Image(systemName: "slider.horizontal.3")
-            .font(.system(size: 14, weight: .black))
+            .font(.system(size: 19, weight: .medium))
         }
       }
+      if !showsDestinationComposer { optionalDestinationDivider }
     }
   }
 
@@ -1403,11 +1426,7 @@ struct WholeShutoProductView: View {
       }
       .foregroundStyle(tint)
       .padding(.vertical, 6)
-      .frame(maxWidth: .infinity, minHeight: 58)
-      .background(KaidoInk.surfaceRaised)
-      .clipShape(
-        RoundedRectangle(cornerRadius: KaidoRadius.control, style: .continuous)
-      )
+      .frame(maxWidth: .infinity, minHeight: 50)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -1731,12 +1750,12 @@ struct WholeShutoProductView: View {
     HStack(spacing: 4) {
       ForEach(Array(routeIDs.enumerated()), id: \.offset) { _, routeID in
         Text(shieldLabel(routeID))
-          .font(.system(size: 10, weight: .black, design: .rounded))
+          .font(.system(size: routeIDs.count == 1 ? 19 : 13, weight: .bold))
           .foregroundStyle(KaidoInk.onShield)
-          .padding(.horizontal, 5)
-          .frame(height: 18)
+          .padding(.horizontal, routeIDs.count == 1 ? 9 : 5)
+          .frame(height: routeIDs.count == 1 ? 33 : 24)
           .background(routeColor(routeID))
-          .clipShape(RoundedRectangle(cornerRadius: 4))
+          .clipShape(RoundedRectangle(cornerRadius: 7))
       }
     }
     // Decorative: a standalone accessibility element here would be an
@@ -1828,21 +1847,36 @@ struct WholeShutoProductView: View {
     }
   }
 
-  /// The catalog card, laid out across rather than down.
-  ///
-  /// Stacked, the shape sat above four rows of text and the card stood about
-  /// 216pt tall — enough that the dock overflowed its half-screen budget and
-  /// the driver had to scroll the home to reach the origin chip. Side by
-  /// side, the shape is a square thumbnail against a column of text and the
-  /// card is about 100pt, so the whole home fits one screen and the map
-  /// keeps its half.
-  ///
-  /// Nothing is dropped: the same shape, shields, name, number and fact are
-  /// all still here. The shields move onto the name's line, which is where a
-  /// driver reads them anyway — the mark and the road it belongs to.
-  private func circuitCard(
-    _ circuit: ShutoCircuitDefinition
-  ) -> some View {
+  private func circuitTitle(_ circuit: ShutoCircuitDefinition) -> some View {
+    let codes = model.circuitPreviewsByID[circuit.id]?.routeIDsInOrder ?? []
+    let layout = codes.count > 3 || dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+      : AnyLayout(HStackLayout(spacing: 10))
+    return layout {
+      if !codes.isEmpty { circuitShields(codes) }
+      Text(circuit.displayName(for: languageSettings.interfaceLocale))
+        .font(codes.count == 1 && model.selectedCircuit == nil ? .title.bold() : .title3.bold())
+        .foregroundStyle(KaidoInk.textPrimary)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func circuitAction(_ title: String) -> some View {
+    Text(title)
+      .font(.headline)
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, 42)
+      .frame(maxWidth: .infinity, minHeight: 54)
+      .overlay(alignment: .trailing) {
+        Image(systemName: "arrow.right").padding(.trailing, 18)
+      }
+      .foregroundStyle(KaidoInk.actionInk)
+      .background(KaidoInk.actionFill, in: RoundedRectangle(cornerRadius: 17))
+  }
+
+  private func circuitCard(_ circuit: ShutoCircuitDefinition) -> some View {
     Button {
       model.selectCircuit(circuit)
       if let snapshot = planningLocation.snapshot {
@@ -1852,129 +1886,50 @@ struct WholeShutoProductView: View {
         planningLocation.requestCurrentLocation()
       }
     } label: {
-      let layout = dynamicTypeSize.isAccessibilitySize
-        ? AnyLayout(VStackLayout(alignment: .leading, spacing: KaidoSpace.md))
-        : AnyLayout(HStackLayout(alignment: .center, spacing: KaidoSpace.md))
-      layout {
-        ZStack(alignment: .topTrailing) {
-          if let preview = model.circuitPreviewsByID[circuit.circuitID],
-            preview.points.count > 1
-          {
-            circuitThumbnail(preview.points)
-          } else {
-            Image(
-              systemName: circuit.kind == .loop
-                ? "arrow.triangle.capsulepath"
-                : "point.topleft.down.curvedto.point.bottomright.up"
-            )
-            .font(.system(size: 22, weight: .bold))
-            .foregroundStyle(KaidoInk.accentWarm)
-            .frame(
-              width: Self.circuitThumbnailSide,
-              height: Self.circuitThumbnailSide
-            )
-          }
-          circuitKindBadge(circuit)
-            .padding(.top, 2)
-            .padding(.trailing, 2)
-        }
-        .frame(
-          width: Self.circuitThumbnailSide,
-          height: Self.circuitThumbnailSide
-        )
-        .background(
-          RadialGradient(
-            colors: [KaidoInk.accentWarm.opacity(0.17), .clear],
-            center: .center,
-            startRadius: 0,
-            endRadius: Self.circuitThumbnailSide
-          )
-        )
-        .clipShape(
-          RoundedRectangle(
-            cornerRadius: KaidoRadius.control,
-            style: .continuous
-          )
-        )
-
-        VStack(alignment: .leading, spacing: 5) {
-          // The marks the overhead signs carry, then the name they belong
-          // to: a driver recognises the experience by road before reading
-          // what it is called.
-          HStack(spacing: KaidoSpace.xs) {
-            if let preview = model.circuitPreviewsByID[circuit.circuitID],
-              !preview.routeIDsInOrder.isEmpty
-            {
-              circuitShields(preview.routeIDsInOrder)
+      VStack(alignment: .leading, spacing: 12) {
+        circuitTitle(circuit)
+        if let preview = model.circuitPreviewsByID[circuit.id] {
+          let metricsLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+          metricsLayout {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+              Text("\(preview.referenceMinutes)").font(KaidoType.display)
+              Text(copy.resolve(japanese: "分", simplifiedChinese: "分钟", english: "min"))
+                .font(.subheadline)
+              Text("·").foregroundStyle(KaidoInk.textQuiet)
+              Text(distanceLabel(preview.distanceMeters)).font(.title2.weight(.semibold))
             }
-            Text(circuit.displayName(for: languageSettings.interfaceLocale))
-              .font(KaidoType.headline)
-              .foregroundStyle(KaidoInk.textSecondary)
-              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-              .truncationMode(.tail)
-          }
-          if let preview = model.circuitPreviewsByID[circuit.circuitID] {
-            // At accessibility text sizes the column is too narrow for one
-            // row, and wrapping broke numbers mid-token: "16.1 km" stood as
-            // "16", ".1", "km" and the minutes split in two. The time and the
-            // distance take a line each there, and a part that still does not
-            // fit shrinks rather than breaks. The three-line fragment was also
-            // what the home's contrast audit failed.
-            let metricsLayout = dynamicTypeSize.isAccessibilitySize
-              ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-              : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
-            metricsLayout {
-              HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(preview.referenceMinutes)")
-                  .font(KaidoType.display)
-                  .foregroundStyle(KaidoInk.textPrimary)
-                  .monospacedDigit()
-                Text(copy.resolve(
-                  japanese: "分", simplifiedChinese: "分钟", english: "min"
-                ))
-                .font(KaidoType.label)
-                .foregroundStyle(KaidoInk.textQuiet)
-              }
-              if !dynamicTypeSize.isAccessibilitySize {
-                Rectangle()
-                  .fill(KaidoInk.divider)
-                  .frame(width: 1, height: 12)
-                  .padding(.horizontal, 2)
-              }
-              Text(distanceLabel(preview.distanceMeters))
-                .font(KaidoType.headline)
-                .foregroundStyle(KaidoInk.textSecondary)
-                .background(KaidoInk.surfaceRaised)
-                .monospacedDigit()
-            }
+            .monospacedDigit()
             .lineLimit(1)
-            .minimumScaleFactor(0.5)
+            .minimumScaleFactor(0.65)
             .accessibilityElement(children: .combine)
-            .accessibilityIdentifier(
-              "whole-shuto-circuit-metrics-\(circuit.circuitID)"
-            )
+            .accessibilityIdentifier("whole-shuto-circuit-metrics-\(circuit.id)")
+            VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
+              circuitDifferentiator(circuit)
+              Text(copy.resolve(
+                japanese: "高速区間のみの目安",
+                simplifiedChinese: "仅高速段估算",
+                english: "Expressway only · estimate"
+              ))
+              .font(KaidoType.caption)
+              .foregroundStyle(KaidoInk.textQuiet)
+            }
+            .frame(maxWidth: .infinity, alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
           }
-          // The fact line is the card's quietest text, and the card face is
-          // a gradient — which the home's contrast audit cannot resolve as a
-          // background colour, so it measures this line against something
-          // that is not the card and fails it. Naming the ground it is
-          // actually drawn on settles that; it paints the colour the
-          // gradient already ends on, so nothing changes on screen.
-          circuitDifferentiator(circuit)
-            .background(KaidoInk.surfaceRaised)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        circuitAction(copy.resolve(
+          japanese: circuit.defaultDestinationParkingAreaID == nil ? "おすすめの出入口を見る" : "おすすめの入口を見る",
+          simplifiedChinese: circuit.defaultDestinationParkingAreaID == nil ? "查看推荐出入口" : "查看推荐入口",
+          english: circuit.defaultDestinationParkingAreaID == nil ? "View entrance and exit" : "View entrance"
+        ))
       }
-      .padding(KaidoSpace.md)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .kaidoRaised()
+      .padding(.horizontal, 4)
+      .background(KaidoInk.surfacePanel)
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityIdentifier(
-      "whole-shuto-circuit-option-\(circuit.circuitID)"
-    )
-    // The kind rides here because its badge is hidden from VoiceOver; a
-    // reader who never sees the drawn shape still hears loop or tour.
+    .accessibilityIdentifier("whole-shuto-circuit-option-\(circuit.id)")
     .accessibilityValue(
       [circuitKindText(circuit), circuitRoutesAccessibilityValue(circuit)]
         .compactMap { $0 }
@@ -1986,64 +1941,10 @@ struct WholeShutoProductView: View {
     _ circuit: ShutoCircuitDefinition
   ) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Button {
-          showsCircuitAlternatives = false
-          showsCircuitExits = false
-          circuitExitQuery = ""
-          model.clearCircuitDraft()
-        } label: {
-          HStack(spacing: 5) {
-            Image(systemName: "chevron.left")
-            Text(
-              copy.resolve(
-                japanese: "ルート一覧",
-                simplifiedChinese: "返回路线列表",
-                english: "ALL ROUTES"
-              )
-            )
-          }
-          .font(.caption.weight(.bold))
-          .foregroundStyle(KaidoInk.accentCool)
-          .frame(minHeight: 44)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("whole-shuto-circuit-back")
-
-        Spacer()
-
-        Text(circuit.displayName(for: languageSettings.interfaceLocale))
-          .font(.system(size: 14, weight: .bold))
-          .multilineTextAlignment(.trailing)
-      }
-
+      circuitTitle(circuit)
       circuitPairingSummary(circuit)
 
       if !model.circuitEntranceCandidates.isEmpty {
-        Button {
-          showsCircuitAlternatives.toggle()
-        } label: {
-          HStack(spacing: 5) {
-            Text(
-              copy.resolve(
-                japanese: "入口を変更",
-                simplifiedChinese: "更换入口",
-                english: "CHANGE ENTRANCE"
-              )
-            )
-            Image(
-              systemName: showsCircuitAlternatives
-                ? "chevron.up" : "chevron.down"
-            )
-          }
-          .font(.system(size: 10, weight: .bold))
-          .foregroundStyle(.secondary)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("whole-shuto-circuit-alternatives")
-
         if showsCircuitAlternatives {
           VStack(alignment: .leading, spacing: 6) {
             ForEach(
@@ -2057,29 +1958,6 @@ struct WholeShutoProductView: View {
       }
 
       if !model.circuitExitCandidates.isEmpty {
-        Button {
-          showsCircuitExits.toggle()
-        } label: {
-          HStack(spacing: 5) {
-            Text(
-              copy.resolve(
-                japanese: "出口を変更",
-                simplifiedChinese: "更换出口",
-                english: "CHANGE EXIT"
-              )
-            )
-            Image(
-              systemName: showsCircuitExits
-                ? "chevron.up" : "chevron.down"
-            )
-          }
-          .font(.system(size: 10, weight: .bold))
-          .foregroundStyle(.secondary)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("whole-shuto-circuit-exit-alternatives")
-
         if showsCircuitExits {
           VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -2132,94 +2010,89 @@ struct WholeShutoProductView: View {
       }
 
       if circuit.kind == .loop {
-        HStack(spacing: 10) {
-          Text(
-            copy.resolve(
-              japanese: "周回数",
-              simplifiedChinese: "圈数",
-              english: "LAPS"
-            )
-          )
-          .font(.system(size: 12, weight: .semibold))
+        Divider()
+        HStack {
+          Text(copy.resolve(japanese: "周回数", simplifiedChinese: "圈数", english: "Laps"))
+            .font(.body.weight(.medium))
           Spacer()
-          Button {
-            model.selectCircuitLaps(model.circuitLaps - 1)
-          } label: {
-            Image(systemName: "minus.circle")
-              .font(.system(size: 20))
+          HStack(spacing: 0) {
+            Button {
+              model.selectCircuitLaps(model.circuitLaps - 1)
+            } label: {
+              Image(systemName: "minus").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .disabled(model.circuitLaps <= 1)
+            .accessibilityLabel(copy.resolve(japanese: "周回数を減らす", simplifiedChinese: "减少圈数", english: "Fewer laps"))
+            .accessibilityIdentifier("whole-shuto-circuit-laps-decrease")
+            Text("×\(model.circuitLaps)")
+              .font(.headline.monospacedDigit())
+              .frame(minWidth: 42)
+              .accessibilityIdentifier("whole-shuto-circuit-laps")
+              .accessibilityValue("\(model.circuitLaps)")
+            Button {
+              model.selectCircuitLaps(model.circuitLaps + 1)
+            } label: {
+              Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .disabled(model.circuitLaps >= ShutoCircuitDefinition.loopLapRange.upperBound)
+            .accessibilityLabel(copy.resolve(japanese: "周回数を増やす", simplifiedChinese: "增加圈数", english: "More laps"))
+            .accessibilityIdentifier("whole-shuto-circuit-laps-increase")
           }
           .buttonStyle(.plain)
-          .disabled(model.circuitLaps <= 1)
-          .accessibilityIdentifier("whole-shuto-circuit-laps-decrease")
-          Text("×\(model.circuitLaps)")
-            .font(.system(size: 15, weight: .bold))
-            .monospacedDigit()
-            .accessibilityIdentifier("whole-shuto-circuit-laps")
-            .accessibilityValue("\(model.circuitLaps)")
-          Button {
-            model.selectCircuitLaps(model.circuitLaps + 1)
-          } label: {
-            Image(systemName: "plus.circle")
-              .font(.system(size: 20))
-          }
-          .buttonStyle(.plain)
-          .disabled(
-            model.circuitLaps >= ShutoCircuitDefinition.loopLapRange.upperBound
-          )
-          .accessibilityIdentifier("whole-shuto-circuit-laps-increase")
+          .background(KaidoInk.surfaceRaised, in: Capsule())
         }
       }
 
       Button {
         beginCircuitJourney()
       } label: {
-        HStack(spacing: 8) {
-          if waitsForCircuitLocation {
-            ProgressView()
-              .tint(.white)
-            Text(
-              copy.resolve(
-                japanese: "現在地を確認中",
-                simplifiedChinese: "正在定位",
-                english: "LOCATING"
-              )
-            )
-          } else {
-            Text(
-              copy.resolve(
-                japanese: "このルートで行く",
-                simplifiedChinese: "使用此路线",
-                english: "Use this route"
-              )
-            )
-            Spacer()
-            Image(systemName: "arrow.right")
-          }
-        }
-        .font(.system(size: 13, weight: .bold))
-        .foregroundStyle(KaidoInk.surface)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity)
-        .frame(height: 48)
-        .background(KaidoInk.accentWarm)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        circuitAction(waitsForCircuitLocation
+          ? copy.resolve(japanese: "現在地を確認中", simplifiedChinese: "正在定位", english: "Locating")
+          : copy.resolve(japanese: "このルートで行く", simplifiedChinese: "使用此路线", english: "Use this route"))
       }
       .buttonStyle(.plain)
       .disabled(!model.canStartCircuitJourney || waitsForCircuitLocation)
       .opacity(model.canStartCircuitJourney ? 1 : 0.45)
       .accessibilityIdentifier("whole-shuto-start-circuit")
     }
-    .padding(12)
-    .background(KaidoInk.surfaceRaised.opacity(0.94))
-    .clipShape(RoundedRectangle(cornerRadius: 14))
-    .overlay {
-      RoundedRectangle(cornerRadius: 14)
-        .stroke(KaidoInk.divider, lineWidth: 1)
-    }
+    .padding(.horizontal, 5)
   }
 
-  /// The derived pairing as one factual line: entrance → exit plus the
-  /// dated-evidence tariff band. Nothing is shown until derivation finishes.
+  private func circuitEndpoint(
+    title: String, name: String, etcOnly: Bool, isEntrance: Bool
+  ) -> some View {
+    let editable = isEntrance ? !model.circuitEntranceCandidates.isEmpty : !model.circuitExitCandidates.isEmpty
+    let expanded = isEntrance ? showsCircuitAlternatives : showsCircuitExits
+    return Button {
+      if isEntrance {
+        showsCircuitAlternatives.toggle()
+        showsCircuitExits = false
+      } else {
+        showsCircuitExits.toggle()
+        showsCircuitAlternatives = false
+      }
+    } label: {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.subheadline).foregroundStyle(KaidoInk.textSecondary)
+        HStack(spacing: 6) {
+          Text(name).font(.title2.bold())
+          if editable {
+            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(KaidoInk.textSecondary)
+          }
+        }
+        if etcOnly { Text("ETC").font(.caption).foregroundStyle(KaidoInk.textSecondary) }
+      }
+      .multilineTextAlignment(.leading)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(!editable)
+    .accessibilityIdentifier(isEntrance ? "whole-shuto-circuit-alternatives" : "whole-shuto-circuit-exit-alternatives")
+  }
+
   private func circuitPairingSummary(
     _ circuit: ShutoCircuitDefinition
   ) -> some View {
@@ -2249,66 +2122,26 @@ struct WholeShutoProductView: View {
       } else if let entry = model.circuitEntryFacility,
         let destinationName = model.circuitDestinationNameJA
       {
-        VStack(alignment: .leading, spacing: 4) {
-          HStack(spacing: 5) {
-            Image(
-              systemName: model.circuitEntranceWasOverridden
-                || model.circuitExitWasOverridden
-                ? "hand.tap.fill" : "location.fill"
-            )
-            Text(circuitPairingReasonLabel)
-          }
-          .font(.caption.weight(.black))
-          .foregroundStyle(KaidoInk.accentCool)
-
-          HStack(alignment: .bottom, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-              Text(
-                copy.resolve(
-                  japanese: "入口",
-                  simplifiedChinese: "入口",
-                  english: "ENTRANCE"
-                )
-              )
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(.secondary)
-              Text(entry.nameJA)
-                .font(.system(size: 13, weight: .bold))
+        let entryTitle = copy.resolve(japanese: "入口", simplifiedChinese: "入口", english: "Entrance")
+        VStack(alignment: .leading, spacing: 9) {
+          let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+          layout {
+            circuitEndpoint(title: entryTitle, name: entry.nameJA, etcOnly: entry.etcOnly, isEntrance: true)
+            if !dynamicTypeSize.isAccessibilitySize {
+              Image(systemName: "arrow.right")
+                .foregroundStyle(KaidoInk.textSecondary)
+                .padding(.top, 26)
+                .accessibilityHidden(true)
             }
-            Image(systemName: "arrow.right")
-              .font(.system(size: 10, weight: .bold))
-              .foregroundStyle(.secondary)
-              .padding(.bottom, 3)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(circuitExitTitle)
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(.secondary)
-              Text(destinationName)
-                .font(.system(size: 13, weight: .bold))
-            }
-            if entry.etcOnly || model.circuitExitFacility?.etcOnly == true {
-              Text("ETC")
-                .font(.system(size: 9, weight: .bold))
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(KaidoInk.textSecondary.opacity(0.25))
-                .clipShape(Capsule())
-            }
-            Spacer()
+            circuitEndpoint(title: circuitExitTitle, name: destinationName,
+              etcOnly: model.circuitExitFacility?.etcOnly == true, isEntrance: false)
           }
           HStack(spacing: 6) {
-            if let band = model.circuitPairingBand {
-              Text(circuitTariffText(band))
-                .font(.system(size: 11, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(
-                  circuitTariffIsMinimum(band)
-                    ? KaidoInk.accentWarm : Color.secondary
-                )
-                .accessibilityIdentifier(
-                  "whole-shuto-circuit-pairing-tariff"
-                )
-            }
+            Text(circuitPairingReasonLabel)
+              .font(.caption)
+              .foregroundStyle(KaidoInk.textSecondary)
             if let meters = model.circuitEntranceDistanceMeters {
               Text(
                 copy.resolve(
@@ -2354,8 +2187,26 @@ struct WholeShutoProductView: View {
             }
           }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel([circuitPairingReasonLabel, entryTitle, entry.nameJA, circuitExitTitle, destinationName].joined(separator: ", "))
         .accessibilityIdentifier("whole-shuto-circuit-pairing")
+        if circuit.defaultDestinationParkingAreaID == nil {
+          Divider()
+          HStack {
+            Text(copy.resolve(japanese: "通行料金", simplifiedChinese: "预计通行费", english: "Toll estimate"))
+              .font(.body.weight(.medium))
+            Spacer()
+            if let band = model.circuitPairingBand {
+              Text(circuitTariffText(band))
+                .font(.headline.monospacedDigit())
+                .accessibilityIdentifier("whole-shuto-circuit-pairing-tariff")
+            } else {
+              Text(copy.resolve(japanese: "料金未確認", simplifiedChinese: "费用未确认", english: "Unavailable"))
+                .foregroundStyle(KaidoInk.textSecondary)
+            }
+          }
+          .frame(minHeight: 32)
+        }
       } else {
         Text(
           model.origin == nil
@@ -2464,6 +2315,7 @@ struct WholeShutoProductView: View {
   ) -> some View {
     let isSelected = model.circuitEntryFacilityID == facility.facilityID
     return Button {
+      showsCircuitAlternatives = false
       model.selectCircuitEntrance(facilityID: facility.facilityID)
     } label: {
       HStack(spacing: 8) {
@@ -2547,6 +2399,7 @@ struct WholeShutoProductView: View {
     let isRecommended =
       model.circuitRecommendedExitFacilityID == facility.facilityID
     return Button {
+      showsCircuitExits = false
       model.selectCircuitExit(facilityID: facility.facilityID)
     } label: {
       HStack(spacing: 8) {
@@ -2670,10 +2523,6 @@ struct WholeShutoProductView: View {
     }
   }
 
-  /// The destination is an optional continuation after route choice, so the
-  /// search composer stays collapsed by default. Collapsed, the entry looks
-  /// like the search field it opens, so a place search reads as available;
-  /// open, it shrinks to a divider that folds the composer away again.
   private var optionalDestinationDivider: some View {
     Button {
       showsDestinationComposer.toggle()
@@ -2703,30 +2552,20 @@ struct WholeShutoProductView: View {
         .frame(maxWidth: .infinity, minHeight: 44)
         .contentShape(Rectangle())
       } else {
-        HStack(spacing: 10) {
+        let tile = model.selectedCircuit == nil
+        let layout = tile
+          ? AnyLayout(VStackLayout(spacing: 6))
+          : AnyLayout(HStackLayout(spacing: 6))
+        layout {
           Image(systemName: "magnifyingglass")
-            .font(.system(size: 15, weight: .bold))
-            .foregroundStyle(KaidoInk.accentWarm)
-          Text(
-            copy.resolve(
-              japanese: "行き先を検索",
-              simplifiedChinese: "搜索目的地",
-              english: "Search destination"
-            )
-          )
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(KaidoInk.textPrimary)
-          .lineLimit(1)
-          Spacer(minLength: 0)
+            .font(.system(size: tile ? 19 : 15, weight: .medium))
+          Text(copy.resolve(
+            japanese: "行き先を検索", simplifiedChinese: "搜索目的地", english: "Search"
+          ))
+          .font(tile ? KaidoType.caption : .subheadline)
         }
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, minHeight: 52)
-        .background(KaidoInk.surfaceRaised.opacity(0.94))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay {
-          RoundedRectangle(cornerRadius: 12)
-            .stroke(KaidoInk.divider, lineWidth: 1)
-        }
+        .foregroundStyle(KaidoInk.textSecondary)
+        .frame(maxWidth: tile ? .infinity : nil, minHeight: 50)
         .contentShape(Rectangle())
       }
     }
@@ -2999,28 +2838,19 @@ struct WholeShutoProductView: View {
       }
       planningLocation.requestCurrentLocation()
     } label: {
-      VStack(spacing: 3) {
+      HStack(spacing: 6) {
         Image(systemName: planningLocationSymbol)
-          .font(.system(size: 15, weight: .bold))
-        Text(planningLocationShortLabel)
-          .font(.system(size: 8, weight: .bold))
-          .lineLimit(1)
+          .foregroundStyle(KaidoInk.accentCool)
+        if !showsDestinationComposer {
+          Text(planningLocationShortLabel)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        }
       }
-      .foregroundStyle(
-        planningLocation.state == .measured
-          ? KaidoInk.textPrimary : KaidoInk.accentCool
-      )
-      .frame(width: 62, height: 52)
-      .background(
-        planningLocation.state == .measured
-          ? KaidoInk.accentCool
-          : KaidoInk.surfaceRaised.opacity(0.94)
-      )
-      .clipShape(RoundedRectangle(cornerRadius: 12))
-      .overlay {
-        RoundedRectangle(cornerRadius: 12)
-          .stroke(KaidoInk.accentCool.opacity(0.7), lineWidth: 1)
-      }
+      .font(.subheadline.weight(.medium))
+      .foregroundStyle(KaidoInk.textSecondary)
+      .frame(minWidth: 44, minHeight: 44)
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("whole-shuto-current-location")
@@ -3803,12 +3633,9 @@ struct WholeShutoProductView: View {
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 10)
-    .background(KaidoInk.surface.opacity(0.96))
-    .overlay(alignment: .top) {
-      Rectangle()
-        .fill(KaidoInk.divider)
-        .frame(height: 1)
-    }
+    .background(KaidoInk.surfacePanel, in: UnevenRoundedRectangle(
+      topLeadingRadius: 23, topTrailingRadius: 23
+    ))
   }
 
   /// A drive that starts on the expressway never meets the reviewed entry
@@ -4095,7 +3922,7 @@ struct WholeShutoProductView: View {
             .fill(positionStatusColor)
             .frame(width: 7, height: 7)
           Text(positionStatusLabel)
-            .font(.system(size: 11, weight: .black, design: .rounded))
+            .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(positionStatusColor)
             .accessibilityIdentifier("whole-shuto-position-state")
             .kaidoAccessibilityValue(
@@ -4107,7 +3934,7 @@ struct WholeShutoProductView: View {
 
         HStack(spacing: 6) {
           Text(remainingReferenceTimeLabel)
-            .font(.system(size: 19, weight: .black, design: .rounded))
+            .font(.system(size: 22, weight: .semibold).monospacedDigit())
             .foregroundStyle(KaidoInk.textPrimary)
             .accessibilityIdentifier(
               "whole-shuto-journey-remaining-time"
@@ -4117,7 +3944,7 @@ struct WholeShutoProductView: View {
           Text(journeyRemainingLabel)
             .accessibilityIdentifier("whole-shuto-journey-remaining")
         }
-        .font(.system(size: 11, weight: .black, design: .rounded))
+        .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(KaidoInk.accentCool)
         .lineLimit(1)
         .minimumScaleFactor(0.72)
@@ -4463,70 +4290,81 @@ struct WholeShutoProductView: View {
     .accessibilityValue(model.speechMode.title(in: languageSettings.interfaceLocale) + " · " + speechStatusLabel)
   }
 
-  /// The maneuver tile, the instruction text and the controls in one row.
-  /// At accessibility text sizes the instruction takes the card's full width
-  /// below the tile and controls, so a large instruction keeps to fewer lines
-  /// and leaves the map its share of the screen.
   private var instructionBanner: some View {
-    Group {
-      if KaidoAccessibilityLayoutPolicy.mode(for: dynamicTypeSize) == .accessibility {
-        VStack(alignment: .leading, spacing: 8) {
-          HStack(spacing: 13) {
-            instructionManeuverTile
-            Spacer()
-            instructionControls
+    VStack(spacing: 0) {
+      Group {
+        if dynamicTypeSize.isAccessibilitySize {
+          VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+              instructionManeuverTile
+              Spacer()
+              instructionControls
+            }
+            instructionText
           }
-          instructionText
-        }
-      } else {
-        HStack(spacing: 13) {
-          instructionManeuverTile
-          instructionText
-          Spacer()
-          instructionControls
+        } else {
+          HStack(spacing: 12) {
+            instructionManeuverTile
+            instructionText
+              .frame(maxWidth: .infinity, alignment: .leading)
+            if model.activeJunctionInsetPrompt == nil {
+              instructionControls
+            }
+          }
+          .overlay(alignment: .topTrailing) {
+            if model.activeJunctionInsetPrompt != nil { instructionControls }
+          }
         }
       }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 10)
+
+      if !isLandscape, let prompt = model.activeJunctionInsetPrompt {
+        WholeShutoJunctionInset(
+          prompt: prompt,
+          distanceText: model.distanceToNextReviewedJunctionMeters.map(distanceLabel)
+        )
+        .allowsHitTesting(false)
+      }
     }
-    .padding(10)
-    .background(KaidoInk.surface.opacity(0.94))
-    .clipShape(RoundedRectangle(cornerRadius: 15))
-    .overlay {
-      RoundedRectangle(cornerRadius: 15)
-        .stroke(KaidoInk.divider, lineWidth: 1)
-    }
+    .background(KaidoInk.surfacePanel)
+    .clipShape(RoundedRectangle(cornerRadius: 24))
+    .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("whole-shuto-guidance-card")
   }
 
   private var instructionManeuverTile: some View {
-    ZStack {
-      RoundedRectangle(cornerRadius: 11)
-        .fill(KaidoInk.accentWarm)
-        .frame(width: 56, height: 70)
-      Image(systemName: instructionSymbol)
-        .font(.system(size: 25, weight: .black))
-        .foregroundStyle(KaidoInk.textPrimary)
-        .accessibilityIdentifier("whole-shuto-guidance-maneuver")
-        .accessibilityLabel(instructionTitle)
-    }
+    Image(systemName: instructionSymbol)
+      .font(.system(size: isLandscape ? 35 : 46, weight: .bold))
+      .foregroundStyle(KaidoInk.accentWarm)
+      .frame(width: isLandscape ? 46 : 56, height: isLandscape ? 54 : 86)
+      .accessibilityIdentifier("whole-shuto-guidance-maneuver")
+      .accessibilityLabel(instructionTitle)
   }
 
   private var instructionText: some View {
     VStack(alignment: .leading, spacing: 1) {
       Text(instructionKicker)
-        .font(.system(size: 11, weight: .black, design: .rounded))
+        .padding(.trailing, model.activeJunctionInsetPrompt == nil ? 0 : 48)
+        .font(.system(size: 12, weight: .semibold))
         .tracking(0.5)
         .foregroundStyle(KaidoInk.accentCool)
         .lineLimit(1)
         .minimumScaleFactor(0.72)
         .accessibilityIdentifier(
-          nextJunctionDistanceLabel == nil
+          nextJunctionName == nil
             ? "whole-shuto-guidance-kicker"
             : "whole-shuto-next-junction"
         )
 
-      Text(primaryGuidanceDistanceLabel)
-        .font(.system(size: 28, weight: .black, design: .rounded))
+      let distance = primaryGuidanceDistanceLabel
+      let size: CGFloat = isLandscape || dynamicTypeSize.isAccessibilitySize ? 34 : 54
+      let unitStart = distance.firstIndex(of: " ") ?? distance.endIndex
+      Text("\(distance[..<unitStart])\(Text(distance[unitStart...]).font(.system(size: size * 0.54, weight: .semibold)))")
+        .font(.system(size: size, weight: .bold))
+        .monospacedDigit()
+        .padding(.trailing, model.activeJunctionInsetPrompt == nil ? 0 : 48)
         .foregroundStyle(KaidoInk.textPrimary)
         .lineLimit(1)
         .minimumScaleFactor(0.7)
@@ -4550,8 +4388,9 @@ struct WholeShutoProductView: View {
   private var instructionControls: some View {
     VStack(spacing: 8) {
       speechControls
+        .background(KaidoInk.surfaceRaised, in: Circle())
 
-      if let routeID = activeRouteShield {
+      if let routeID = activeRouteShield, model.activeJunctionInsetPrompt == nil {
         Text(shieldLabel(routeID))
           .font(.system(size: 12, weight: .black, design: .rounded))
           .foregroundStyle(KaidoInk.onShield)
@@ -5396,18 +5235,18 @@ struct WholeShutoProductView: View {
     )
   }
 
-  private var nextJunctionDistanceLabel: String? {
+  private var nextJunctionName: String? {
     guard model.hasCurrentGuidancePosition,
       let prompt = model.nextReviewedJunctionPrompt,
-      let distance = model.distanceToNextReviewedJunctionMeters
+      model.distanceToNextReviewedJunctionMeters != nil
     else {
       return nil
     }
-    return "\(localizedJunctionName(prompt)) \(distanceLabel(distance))"
+    return localizedJunctionName(prompt)
   }
 
   private var upcomingJunctionKicker: String {
-    guard let nextJunctionDistanceLabel else {
+    guard let nextJunctionName else {
       return copy.resolve(
         japanese: "そのまま進む",
         simplifiedChinese: "继续行驶",
@@ -5415,9 +5254,9 @@ struct WholeShutoProductView: View {
       )
     }
     return copy.resolve(
-      japanese: "次 · \(nextJunctionDistanceLabel)",
-      simplifiedChinese: "下一处 · \(nextJunctionDistanceLabel)",
-      english: "NEXT · \(nextJunctionDistanceLabel)"
+      japanese: "次 · \(nextJunctionName)",
+      simplifiedChinese: "下一处 · \(nextJunctionName)",
+      english: "NEXT · \(nextJunctionName)"
     )
   }
 
@@ -6422,12 +6261,8 @@ private struct WholeShutoCircleButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .foregroundStyle(KaidoInk.textPrimary)
-      .background(KaidoInk.surfaceRaised.opacity(0.95))
-      .clipShape(Circle())
-      .overlay {
-        Circle()
-          .stroke(KaidoInk.divider, lineWidth: 1)
-      }
+      .background(.regularMaterial, in: Circle())
+      .shadow(color: .black.opacity(0.1), radius: 6, y: 3)
       .scaleEffect(configuration.isPressed ? 0.94 : 1)
   }
 }
@@ -7765,48 +7600,40 @@ private struct WholeShutoJunctionInset: View {
   let prompt: WholeShutoJunctionPrompt
   let distanceText: String?
 
+  @Environment(\.verticalSizeClass) private var verticalSizeClass
+  @Environment(\.dynamicTypeSize) private var textSize
+
   var body: some View {
-    HStack(spacing: 12) {
-      junctionGraphic
-        .frame(width: 112, height: 92)
-
-      VStack(alignment: .leading, spacing: 4) {
-        Text(
-          copy.resolve(
-            japanese: "分岐に接近 · \(localizedJunctionName)",
-            simplifiedChinese: "接近分岔 · \(localizedJunctionName)",
-            english: "JUNCTION AHEAD · \(localizedJunctionName)"
-          )
-        )
-        .font(.system(size: 14, weight: .bold, design: .rounded))
-        .foregroundStyle(KaidoInk.accentCool)
-        HStack(spacing: 6) {
-          Text(shieldLabel(prompt.incomingRouteID))
-            .junctionShield(color: routeColor(prompt.incomingRouteID))
-          Image(systemName: "arrow.right")
-            .font(.system(size: 9, weight: .black))
-          Text(shieldLabel(prompt.outgoingRouteID))
-            .junctionShield(color: routeColor(prompt.outgoingRouteID))
-        }
+    let compact = verticalSizeClass == .compact || textSize.isAccessibilitySize
+    let layout = compact
+      ? AnyLayout(HStackLayout(spacing: 10))
+      : AnyLayout(VStackLayout(spacing: 12))
+    layout {
+      HStack(spacing: 8) {
+        Text(shieldLabel(prompt.incomingRouteID))
+          .junctionShield(color: routeColor(prompt.incomingRouteID))
+        Image(systemName: "arrow.right").font(.caption.weight(.semibold))
+        Text(shieldLabel(prompt.outgoingRouteID))
+          .junctionShield(color: routeColor(prompt.outgoingRouteID))
         Text(verbatim: prompt.japaneseSignText)
-          .font(.system(size: 17, weight: .bold, design: .rounded))
-          .foregroundStyle(KaidoInk.onShield)
-
+          .font(.system(size: compact ? 15 : 19, weight: .semibold))
+          .foregroundStyle(KaidoInk.textPrimary)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+        Text(localizedJunctionName)
+          .font(.system(size: 14, weight: .medium))
+          .foregroundStyle(KaidoInk.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
       }
-      Spacer(minLength: 0)
+      .padding(.horizontal, compact ? 8 : 16)
+      junctionGraphic
+        .frame(width: compact ? 80 : nil, height: compact ? 70 : 154)
     }
-    .padding(10)
-    .background(KaidoInk.surface.opacity(0.97))
-    .clipShape(RoundedRectangle(cornerRadius: 14))
-    .overlay {
-      RoundedRectangle(cornerRadius: 14)
-        .stroke(KaidoInk.accentWarm.opacity(0.72), lineWidth: 1.5)
-    }
-    .shadow(color: .black.opacity(0.36), radius: 12, y: 5)
+    .padding(.vertical, verticalSizeClass == .compact ? 8 : 0)
+    .background(KaidoInk.surfacePanel)
+    .clipShape(RoundedRectangle(cornerRadius: verticalSizeClass == .compact ? 16 : 0))
     .accessibilityElement(children: .combine)
-    .accessibilityLabel(
-      accessibilitySummary
-    )
+    .accessibilityLabel(accessibilitySummary)
     .accessibilityIdentifier("whole-shuto-junction-inset")
   }
 
@@ -7881,85 +7708,52 @@ private struct WholeShutoJunctionInset: View {
   private var junctionGraphic: some View {
     Canvas { context, size in
       let bottom = CGPoint(x: size.width / 2, y: size.height)
-      let split = CGPoint(x: size.width / 2, y: size.height * 0.56)
-      let left = CGPoint(x: size.width * 0.22, y: 12)
-      let straight = CGPoint(x: size.width / 2, y: 10)
-      let right = CGPoint(x: size.width * 0.78, y: 12)
-
-      var approach = Path()
-      approach.move(to: bottom)
-      approach.addLine(to: split)
-      context.stroke(
-        approach,
-        with: .color(KaidoInk.accentWarm),
-        style: StrokeStyle(lineWidth: 8, lineCap: .round)
-      )
-
-      func branchPath(to endpoint: CGPoint) -> Path {
+      let split = CGPoint(x: bottom.x, y: size.height * 0.7)
+      let roadWidth = min(size.width * 0.19, size.height * 0.25)
+      let direction: CGFloat = switch prompt.branchSide {
+      case .left: -1
+      case .right: 1
+      case .straight: 0
+      }
+      func road(_ side: CGFloat) -> Path {
         var path = Path()
-        path.move(to: split)
+        path.move(to: bottom)
+        path.addLine(to: split)
         path.addCurve(
-          to: endpoint,
-          control1: CGPoint(
-            x: split.x + (endpoint.x - split.x) * 0.18,
-            y: size.height * 0.37
-          ),
-          control2: CGPoint(
-            x: split.x + (endpoint.x - split.x) * 0.78,
-            y: size.height * 0.25
-          )
+          to: CGPoint(x: bottom.x + side * size.width * 0.32, y: roadWidth * 0.65),
+          control1: CGPoint(x: bottom.x, y: size.height * 0.43),
+          control2: CGPoint(x: bottom.x + side * size.width * 0.18, y: size.height * 0.27)
         )
         return path
       }
-
-      let selectedEnd: CGPoint
-      let alternativeEnds: [CGPoint]
-      switch prompt.branchSide {
-      case .left:
-        selectedEnd = left
-        alternativeEnds = [straight]
-      case .right:
-        selectedEnd = right
-        alternativeEnds = [straight]
-      case .straight:
-        selectedEnd = straight
-        alternativeEnds = [left, right]
+      func drawRoad(_ path: Path) {
+        context.stroke(path, with: .color(KaidoInk.mapRestCore),
+          style: StrokeStyle(lineWidth: roadWidth + 4, lineCap: .round))
+        context.stroke(path, with: .color(KaidoInk.divider),
+          style: StrokeStyle(lineWidth: roadWidth, lineCap: .round))
       }
-      for endpoint in alternativeEnds {
-        context.stroke(
-          branchPath(to: endpoint),
-          with: .color(KaidoInk.divider),
-          style: StrokeStyle(lineWidth: 7, lineCap: .round)
-        )
+      if direction == 0 {
+        drawRoad(road(-1))
+        drawRoad(road(1))
+      } else {
+        drawRoad(road(0))
       }
-      context.stroke(
-        branchPath(to: selectedEnd),
-        with: .color(KaidoInk.accentWarm),
-        style: StrokeStyle(lineWidth: 8, lineCap: .round)
-      )
-
-      let routeCue = context.resolve(
-        Text(shieldLabel(prompt.outgoingRouteID))
-          .font(.system(size: 13, weight: .black, design: .rounded))
-          .foregroundStyle(KaidoInk.onShield)
-      )
-      let cueFrame = CGRect(
-        x: selectedEnd.x - 18,
-        y: selectedEnd.y - 10,
-        width: 36,
-        height: 25
-      )
-      context.fill(
-        Path(roundedRect: cueFrame, cornerRadius: 6),
-        with: .color(routeColor(prompt.outgoingRouteID))
-      )
-      context.draw(
-        routeCue,
-        at: CGPoint(x: selectedEnd.x, y: selectedEnd.y + 2.5)
-      )
+      let selected = road(direction)
+      drawRoad(selected)
+      context.stroke(selected, with: .color(KaidoInk.accentWarm),
+        style: StrokeStyle(lineWidth: roadWidth * 0.31, lineJoin: .round))
+      let end = CGPoint(x: bottom.x + direction * size.width * 0.32, y: roadWidth * 0.65)
+      context.translateBy(x: end.x, y: end.y)
+      context.rotate(by: .radians(atan2(direction * size.width * 0.14, size.height * 0.27 - end.y)))
+      var arrow = Path()
+      arrow.move(to: CGPoint(x: 0, y: -roadWidth * 0.3))
+      arrow.addLine(to: CGPoint(x: roadWidth * 0.41, y: roadWidth * 0.55))
+      arrow.addLine(to: CGPoint(x: -roadWidth * 0.41, y: roadWidth * 0.55))
+      arrow.closeSubpath()
+      context.fill(arrow, with: .color(KaidoInk.accentWarm))
     }
-    .background(KaidoInk.surfaceRaised)
-    .clipShape(RoundedRectangle(cornerRadius: 10))
+    .background(LinearGradient(colors: [KaidoInk.surfacePanel, KaidoInk.surface],
+      startPoint: .top, endPoint: .bottom))
   }
 }
 
@@ -8509,14 +8303,14 @@ struct DrivingInstructionText: View {
   }
 
   /// Scales `title`'s size with the text size; at the default size it is
-  /// the same 20 pt bold rounded the banner has always used.
+  /// the same 20 pt size as the default banner.
   private struct Scaled: View {
     @ScaledMetric(relativeTo: .title3) private var size = KaidoType.titleSize
     let text: String
 
     var body: some View {
       Text(text)
-        .font(.system(size: size, weight: .bold, design: .rounded))
+        .font(.system(size: size, weight: .semibold))
         .foregroundStyle(KaidoInk.textPrimary)
         .fixedSize(horizontal: false, vertical: true)
     }

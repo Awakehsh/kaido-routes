@@ -637,6 +637,7 @@ final class WholeShutoProductModel: ObservableObject {
   @Published private(set) var circuitEntranceCandidates: [ShutoNetworkDatabase.Facility] = []
   @Published private(set) var circuitEntryFacilityID: String?
   @Published private(set) var circuitExitFacilityID: String?
+  @Published private(set) var circuitPairingCoordinates: [ShutoCoordinate] = []
   @Published private(set) var circuitPairingBand: ShutoTariffBand?
   @Published private(set) var circuitEntranceDistanceMeters: Double?
   @Published private(set) var circuitEntranceWasOverridden = false
@@ -1063,6 +1064,7 @@ final class WholeShutoProductModel: ObservableObject {
         )
       }
       previews[circuit.circuitID] = WholeShutoCircuitPreview(
+        coordinates: route.coordinates,
         points: sampled, distanceMeters: route.distanceMeters,
         junctionCount: ShutoJunctionGuidanceCompiler.compile(
           database: database, route: route,
@@ -3496,6 +3498,7 @@ final class WholeShutoProductModel: ObservableObject {
     circuitEntryFacilityID = nil
     circuitExitFacilityID = nil
     circuitPairingBand = nil
+    circuitPairingCoordinates = []
     circuitEntranceDistanceMeters = nil
     circuitEntranceWasOverridden = false
     circuitTariffBandsByFacilityID = [:]
@@ -3521,6 +3524,7 @@ final class WholeShutoProductModel: ObservableObject {
     circuitEntryFacilityID = nil
     circuitExitFacilityID = nil
     circuitPairingBand = nil
+    circuitPairingCoordinates = []
     circuitEntranceDistanceMeters = nil
     circuitEntranceWasOverridden = false
     circuitExitCandidates = []
@@ -3718,6 +3722,16 @@ final class WholeShutoProductModel: ObservableObject {
             evidence: tariffEvidence
           ))?.tariffBand
       }
+      // Repeated laps share a footprint. Keep this one traversal for the
+      // planning canvas only; starting still builds the full ordered plan.
+      let footprint = pairing.flatMap {
+        try? planner.planCircuit(
+          circuit: circuit,
+          entryFacilityID: $0.entrance.facilityID,
+          exitFacilityID: choosesExit ? $0.exit.facilityID : nil,
+          laps: 1
+        ).coordinates
+      }
       let resolvedPairing = pairing
       let resolvedBands = bands.compactMapValues { $0 }
       let resolvedCandidates = candidates
@@ -3730,6 +3744,7 @@ final class WholeShutoProductModel: ObservableObject {
           self.phase == .planning,
           self.selectedCircuit?.circuitID == circuit.circuitID
         else { return }
+        self.circuitPairingCoordinates = footprint ?? []
         self.circuitEntranceCandidates = resolvedCandidates
         self.circuitEntryFacilityID =
           resolvedPairing?.entrance.facilityID

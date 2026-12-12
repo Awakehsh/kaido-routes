@@ -93,7 +93,8 @@ enum WholeShutoNetworkOverviewCatalog {
       facilities: facilities,
       junctions: junctions,
       parkingAreas: parkingAreas,
-      badgeLabels: badgeLabels
+      badgeLabels: badgeLabels,
+      compression: 1
     )
     cachedSnapshotID = database.networkSnapshotID
     cachedLayout = layout
@@ -119,6 +120,8 @@ struct WholeShutoNetworkOverviewView: View {
       let nameJA: String
     }
 
+    var course: [NetworkOverviewLayout.Point] = []
+    var courseName: String?
     var highlightedRouteIDs: Set<String> = []
     var currentPosition: NetworkOverviewLayout.Point?
     var entranceMark: Mark?
@@ -133,6 +136,8 @@ struct WholeShutoNetworkOverviewView: View {
   /// title bar); landscape hosts controls in a side column and needs almost
   /// none.
   var labelTopInset: Double = 96
+  var bottomInset: Double = 0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @State private var zoom: Double = 1
   @State private var pan: CGSize = .zero
@@ -140,29 +145,26 @@ struct WholeShutoNetworkOverviewView: View {
   @State private var panAtGestureStart: CGSize?
 
   private static let detailZoomThreshold = 1.9
-  private static let maximumZoom = 5.0
+  private static let maximumZoom = 32.0
   private static let doubleTapZoom = 2.4
 
-  /// The single midnight palette: near-black blue asphalt, ink bay, receded
-  /// blue rest-of-network, and plated labels. The diagram renders identically
-  /// day and night — the product's visual identity is the lit expressway.
   private typealias Palette = KaidoMapPalette
-
-  private func routeLineColor(_ routeID: String) -> Color {
-    routeColor(routeID)
-  }
 
   var body: some View {
     GeometryReader { geometry in
       let width = geometry.size.width
-      let visibleHeight = geometry.size.height * visibleBottomFraction
+      let visibleHeight = overlay.course.isEmpty
+        ? geometry.size.height * visibleBottomFraction
+        : max(labelTopInset + 1, geometry.size.height - bottomInset)
       let fit = min(
         width / NetworkOverviewLayout.designWidth,
         visibleHeight / NetworkOverviewLayout.designHeight
       )
-      Canvas { context, _ in
+      CourseCanvas(zoom: zoom, pan: pan) { context, scale, translation in
         draw(
           in: &context,
+          zoom: scale,
+          pan: translation,
           fit: fit,
           width: width,
           visibleHeight: visibleHeight
@@ -229,7 +231,12 @@ struct WholeShutoNetworkOverviewView: View {
             .onEnded { _ in panAtGestureStart = nil }
         )
       )
-      .onAppear { zoom = initialZoom }
+      .onChange(of: courseFrame(width: width, height: visibleHeight, fit: fit), initial: true) { _, frame in
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.32)) {
+          zoom = frame.zoom
+          pan = frame.pan
+        }
+      }
     }
     .accessibilityElement(children: .ignore)
     .accessibilityIdentifier("whole-shuto-network-map")
@@ -259,6 +266,7 @@ struct WholeShutoNetworkOverviewView: View {
         }
         let named = (notable + places).joined(separator: " ")
         var value = "\(count) · \(parking) · \(named)"
+        if let name = overlay.courseName { value = name + " · " + value }
         let highlighted = overlay.highlightedRouteIDs.sorted()
         if !highlighted.isEmpty {
           value += " · " + highlighted.joined(separator: " ")
@@ -273,6 +281,32 @@ struct WholeShutoNetworkOverviewView: View {
   }
 
   // MARK: - Viewport
+
+  private struct CourseFrame: Equatable {
+    let zoom: Double
+    let pan: CGSize
+  }
+
+  /// Fit the actual traversal between the header and the credit. Changing
+  /// the driver marker alone must never undo a manual pan.
+  private func courseFrame(width: Double, height: Double, fit: Double) -> CourseFrame {
+    var bounds = CGRect.null
+    for point in overlay.course {
+      bounds = bounds.union(CGRect(x: point.x, y: point.y, width: 0, height: 0))
+    }
+    guard bounds.width > 0, bounds.height > 0, fit > 0 else {
+      return CourseFrame(zoom: initialZoom, pan: .zero)
+    }
+    let scale = min((width - 88) / bounds.width, (height - labelTopInset - 74) / bounds.height)
+    let zoom = min(Self.maximumZoom, max(1, scale / fit))
+    return CourseFrame(
+      zoom: zoom,
+      pan: CGSize(
+        width: (NetworkOverviewLayout.designWidth / 2 - bounds.midX) * zoom * fit,
+        height: (NetworkOverviewLayout.designHeight / 2 - bounds.midY) * zoom * fit + labelTopInset / 2
+      )
+    )
+  }
 
   private func contentOffset(
     fit: Double,
@@ -354,8 +388,29 @@ struct WholeShutoNetworkOverviewView: View {
 
   // MARK: - Drawing
 
+  // Interpolate the camera, keeping labels and route widths in screen points.
+  private struct CourseCanvas: View, Animatable {
+    nonisolated var zoom: Double
+    nonisolated var pan: CGSize
+    let render: (inout GraphicsContext, Double, CGSize) -> Void
+
+    nonisolated var animatableData: AnimatablePair<Double, CGSize.AnimatableData> {
+      get { AnimatablePair(zoom, pan.animatableData) }
+      set {
+        zoom = newValue.first
+        pan.animatableData = newValue.second
+      }
+    }
+
+    var body: some View {
+      Canvas { context, _ in render(&context, zoom, pan) }
+    }
+  }
+
   private func draw(
     in context: inout GraphicsContext,
+    zoom: Double,
+    pan: CGSize,
     fit: Double,
     width: Double,
     visibleHeight: Double
@@ -388,131 +443,74 @@ struct WholeShutoNetworkOverviewView: View {
     context.fill(water, with: .color(Palette.water))
 
     let highlighted = overlay.highlightedRouteIDs
-    func isDimmed(_ routeID: String) -> Bool {
-      !highlighted.contains(routeID)
-    }
     func junctionIsOnSelection(_ mark: NetworkOverviewLayout.JunctionMark)
       -> Bool
     {
       !highlighted.isEmpty && !mark.routeIDs.isDisjoint(with: highlighted)
     }
 
-    // Line weights are screen-point sizes that thicken gently with zoom.
-    let weightScale = 0.85 + 0.15 * zoom
-    func lineWidth(_ routeID: String) -> Double {
-      let isTrunk = ["C1", "C2", "B"].contains(routeID)
-      return (isTrunk ? 4.6 : 3.2) * weightScale
-    }
-
-    // Rest of the network first: dark casing plus a receded blue core.
-    // A selected circuit (or planned route) keeps rainbow color on its
-    // members only; browsing with no selection leaves the whole net receded.
+    let focused = !overlay.course.isEmpty
+    let coursePoints = overlay.course.map(point)
+    let weightScale = min(1.4, 0.85 + 0.15 * zoom)
     for polyline in layout.polylines {
       context.stroke(
         path(polyline.points),
-        with: .color(Palette.casing),
-        style: StrokeStyle(
-          lineWidth: lineWidth(polyline.routeID) + 2.8,
-          lineCap: .round,
-          lineJoin: .round
-        )
-      )
-    }
-    for polyline in layout.polylines where isDimmed(polyline.routeID) {
-      context.stroke(
-        path(polyline.points),
         with: .color(Palette.restCore),
-        style: StrokeStyle(
-          lineWidth: 2.2 * weightScale,
-          lineCap: .round,
-          lineJoin: .round
-        )
+        style: StrokeStyle(lineWidth: 2.2 * weightScale, lineCap: .round, lineJoin: .round)
       )
     }
 
-    // Lit members keep each route's own color, slightly thicker than the
-    // receded net. No neon halo and no white-hot core — those read as a
-    // highlighter, not a selected carriageway.
-    let litLines = layout.polylines.filter { !isDimmed($0.routeID) }
-    for polyline in litLines {
-      let color = routeLineColor(polyline.routeID)
-      context.stroke(
-        path(polyline.points),
-        with: .color(color.opacity(0.28)),
-        style: StrokeStyle(
-          lineWidth: lineWidth(polyline.routeID) + 3.2,
-          lineCap: .round,
-          lineJoin: .round
-        )
-      )
-      context.stroke(
-        path(polyline.points),
-        with: .color(color),
-        style: StrokeStyle(
-          lineWidth: lineWidth(polyline.routeID) + 0.8,
-          lineCap: .round,
-          lineJoin: .round,
-          dash: polyline.routeID == "Y" ? [7, 6] : []
-        )
-      )
+    // A route ID can cover both carriageways or a long continuation past
+    // the exit. Only the ordered coordinates of the preview get the ink.
+    if focused {
+      let line = path(overlay.course)
+      context.stroke(line, with: .color(Palette.background),
+        style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
+      context.stroke(line, with: .color(Palette.baseRoute),
+        style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
+      var distance = 42.0
+      var last = coursePoints[0]
+      for next in coursePoints.dropFirst() {
+        let dx = next.x - last.x, dy = next.y - last.y
+        distance += hypot(dx, dy)
+        if distance >= 108 {
+          var arrow = Path()
+          arrow.move(to: CGPoint(x: -2.5, y: -3.2))
+          arrow.addLine(to: CGPoint(x: 1.8, y: 0))
+          arrow.addLine(to: CGPoint(x: -2.5, y: 3.2))
+          context.drawLayer { layer in
+            layer.translateBy(x: next.x, y: next.y)
+            layer.rotate(by: .radians(atan2(dy, dx)))
+            layer.stroke(arrow, with: .color(Palette.background),
+              style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+          }
+          distance = 0
+        }
+        last = next
+      }
     }
 
     var occupied: [CGRect] = []
     func claim(_ rect: CGRect) -> Bool {
       // Labels never place under floating UI at the top of the canvas.
-      guard rect.minX > -40, rect.maxX < width + 40,
+      guard rect.minX >= 4, rect.maxX <= width - 4,
         rect.minY > labelTopInset, rect.maxY < visibleHeight + 20
       else { return false }
-      guard !occupied.contains(where: { $0.intersects(rect) }) else {
+      let clearance = rect.insetBy(dx: -4, dy: -4)
+      guard !coursePoints.contains(where: { clearance.contains($0) }),
+        !occupied.contains(where: { $0.intersects(rect) }) else {
         return false
       }
       occupied.append(rect)
       return true
     }
 
-    // Route badges claim their space first so junction names never sit
-    // underneath them.
-    for badge in layout.badges {
-      if isDimmed(badge.routeID) { continue }
-      let center = point(
-        NetworkOverviewLayout.Point(x: badge.x, y: badge.y)
-      )
-      let badgeWidth: Double = badge.label.count > 1 ? 30 : 22
-      let frame = CGRect(
-        x: center.x - badgeWidth / 2,
-        y: center.y - 11,
-        width: badgeWidth,
-        height: 22
-      )
-      let shield = Path(roundedRect: frame, cornerRadius: 5)
-      context.fill(shield, with: .color(Palette.plate))
-      context.stroke(
-        shield,
-        with: .color(routeLineColor(badge.routeID)),
-        style: StrokeStyle(lineWidth: 1.6)
-      )
-      context.draw(
-        Text(badge.label)
-          .font(.system(size: 12, weight: .heavy, design: .rounded))
-          .foregroundColor(routeLineColor(badge.routeID)),
-        at: CGPoint(x: frame.midX, y: frame.midY),
-        anchor: .center
-      )
-      occupied.append(frame)
-    }
-
     // Planning marks claim their space ahead of junction names: the derived
     // pairing and the driver's position always win the label fight.
     for mark in [overlay.entranceMark, overlay.exitMark].compactMap({ $0 }) {
       let center = point(mark.point)
-      occupied.append(
-        CGRect(
-          x: center.x - 14,
-          y: center.y - 16,
-          width: Double(mark.nameJA.count) * 13 + 58,
-          height: 34
-        )
-      )
+      let labelWidth = Double(mark.nameJA.count) * 13 + 12
+      occupied.append(CGRect(x: center.x - labelWidth / 2, y: center.y - 36, width: labelWidth, height: 72))
     }
     if let position = overlay.currentPosition {
       let center = point(position)
@@ -561,43 +559,35 @@ struct WholeShutoNetworkOverviewView: View {
       )
     }
 
-    // Classic places use licensed photographs as circular pins; names
-    // join once pinched in. Pins claim space before junction plates.
-    let showPlaceNames = zoom >= Self.detailZoomThreshold
-    for mark in layout.placeMarks {
-      let center = point(NetworkOverviewLayout.Point(x: mark.x, y: mark.y))
-      let emphasized = onSelection(mark.routeIDs)
-      occupied.append(
-        CGRect(x: center.x - 13, y: center.y - 13, width: 26, height: 26)
-      )
-      if !NetworkOverviewPlacePhoto.draw(
-        placeID: mark.id,
-        at: center,
-        emphasized: emphasized,
-        ring: emphasized ? Palette.place : Palette.label,
-        context: &context
+    let detail = zoom >= Self.detailZoomThreshold && !focused
+    for mark in layout.placeMarks where onSelection(mark.routeIDs) {
+      let pin = point(NetworkOverviewLayout.Point(x: mark.x, y: mark.y))
+      let offsets: [Double] = focused ? [-28, 30, 0] : [0]
+      guard let offset = offsets.first(where: {
+        claim(CGRect(x: pin.x - 15, y: pin.y + $0 - 21, width: 30, height: 42))
+      }) else { continue }
+      let center = CGPoint(x: pin.x, y: pin.y + offset)
+      if focused {
+        context.drawLayer { layer in
+          layer.translateBy(x: center.x, y: center.y)
+          layer.scaleBy(x: 1.25, y: 1.25)
+          NetworkOverviewPlaceGlyph.draw(mark.icon, at: .zero, color: Palette.place,
+            plate: nil, context: &layer)
+        }
+      } else if !NetworkOverviewPlacePhoto.draw(
+        placeID: mark.id, at: center, emphasized: true, ring: Palette.place, context: &context
       ) {
-        NetworkOverviewPlaceGlyph.draw(
-          mark.icon,
-          at: center,
-          color: emphasized ? Palette.place : Palette.label,
-          plate: Palette.plate.opacity(emphasized ? 0.9 : 0.7),
-          context: &context
-        )
+        NetworkOverviewPlaceGlyph.draw(mark.icon, at: center, color: Palette.place,
+          plate: Palette.plate, context: &context)
       }
-      if showPlaceNames {
-        plateName(
-          mark.name(for: interfaceLocale),
-          at: center,
-          color: Palette.place,
-          emphasized: emphasized,
-          offset: CGSize(width: 16, height: -8),
-          context: &context
-        )
+      if detail || focused {
+        let name = mark.name(for: interfaceLocale)
+        plateName(name, at: center, color: Palette.junctionLabel, emphasized: true,
+          offset: CGSize(width: -Double(name.count) * 5.5 - 8, height: offset > 0 ? 21 : -42), context: &context)
       }
     }
 
-    let showEveryParkingArea = zoom >= Self.detailZoomThreshold
+    let showEveryParkingArea = detail
     let parkingAreasToLabel =
       showEveryParkingArea
       ? layout.parkingAreaMarks
@@ -605,6 +595,7 @@ struct WholeShutoNetworkOverviewView: View {
     for mark in parkingAreasToLabel {
       let center = point(NetworkOverviewLayout.Point(x: mark.x, y: mark.y))
       let emphasized = onSelection(mark.routeIDs)
+      if focused && !emphasized { continue }
       let square = Path(
         roundedRect: CGRect(
           x: center.x - 3.2, y: center.y - 3.2, width: 6.4, height: 6.4
@@ -634,76 +625,40 @@ struct WholeShutoNetworkOverviewView: View {
       )
     }
 
-    // Junction diamonds and names always draw. Collision still thins the
-    // plates at low zoom; a selected circuit only changes emphasis, it
-    // never hides names.
-    var junctionLabels: [(name: String, at: CGPoint, emphasized: Bool)] = []
     for mark in layout.junctionMarks {
       let center = point(NetworkOverviewLayout.Point(x: mark.x, y: mark.y))
-      let emphasized =
-        highlighted.isEmpty || junctionIsOnSelection(mark)
-      var diamond = Path()
-      diamond.move(to: CGPoint(x: center.x, y: center.y - 3.6))
-      diamond.addLine(to: CGPoint(x: center.x + 3.6, y: center.y))
-      diamond.addLine(to: CGPoint(x: center.x, y: center.y + 3.6))
-      diamond.addLine(to: CGPoint(x: center.x - 3.6, y: center.y))
-      diamond.closeSubpath()
-      context.fill(diamond, with: .color(Palette.plate))
-      context.stroke(
-        diamond,
-        with: .color(
-          emphasized ? Palette.junctionLabel : Palette.label
-        ),
-        style: StrokeStyle(lineWidth: 1.2)
-      )
-      let name = mark.nameJA.replacingOccurrences(of: "JCT・", with: "・")
-      let rect = CGRect(
-        x: center.x + 8,
-        y: center.y - 26,
-        width: Double(name.count) * 11 + 16,
-        height: 20
-      )
-      if claim(rect) {
-        junctionLabels.append(
-          (name, CGPoint(x: center.x + 8, y: center.y - 26), emphasized)
-        )
+      if focused {
+        guard junctionIsOnSelection(mark),
+          coursePoints.contains(where: { hypot($0.x - center.x, $0.y - center.y) < 10 })
+        else { continue }
       }
-    }
-    // Names ride on small plates with a short leader back to the diamond,
-    // so text never fights the route lines underneath.
-    for label in junctionLabels {
-      let plate = CGRect(
-        x: label.at.x,
-        y: label.at.y,
-        width: Double(label.name.count) * 11 + 16,
-        height: 20
-      )
+      let symbol = focused
+        ? Path(ellipseIn: CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8))
+        : Path(CGRect(x: -2.7, y: -2.7, width: 5.4, height: 5.4))
+          .applying(CGAffineTransform(translationX: center.x, y: center.y).rotated(by: .pi / 4))
+      context.fill(symbol, with: .color(Palette.plate))
+      context.stroke(symbol, with: .color(focused ? Palette.baseRoute : Palette.junctionLabel),
+        lineWidth: focused ? 2.2 : 1.4)
+      let name = mark.nameJA.replacingOccurrences(of: "JCT・", with: "・")
+      let text = context.resolve(Text(name).font(.system(size: 12, weight: .semibold))
+        .foregroundColor(Palette.junctionLabel))
+      let labelWidth = text.measure(in: CGSize(width: width, height: 22)).width + 12
+      let offsets = center.x < width / 2 ? [-labelWidth - 10, 10] : [10, -labelWidth - 10]
+      let candidates = offsets.flatMap { x in
+        [-10.0, -28.0, 8.0].map { y in
+          CGRect(x: center.x + x, y: center.y + y, width: labelWidth, height: 20)
+        }
+      }
+      guard let rect = candidates.first(where: claim) else { continue }
       var leader = Path()
-      leader.move(to: CGPoint(x: label.at.x - 8, y: label.at.y + 26))
-      leader.addLine(to: CGPoint(x: plate.minX + 4, y: plate.maxY - 2))
-      context.stroke(
-        leader,
-        with: .color(Palette.leader),
-        style: StrokeStyle(lineWidth: 1.2)
-      )
-      context.fill(
-        Path(roundedRect: plate, cornerRadius: 6),
-        with: .color(Palette.plate.opacity(label.emphasized ? 0.85 : 0.62))
-      )
-      context.draw(
-        Text(label.name)
-          .font(.system(size: 11, weight: .bold))
-          .foregroundColor(
-            label.emphasized ? Palette.junctionLabel : Palette.label
-          ),
-        at: CGPoint(x: plate.minX + 8, y: plate.midY),
-        anchor: .leading
-      )
+      leader.move(to: center)
+      leader.addLine(to: CGPoint(x: rect.midX < center.x ? rect.maxX : rect.minX, y: rect.midY))
+      context.stroke(leader, with: .color(Palette.leader), lineWidth: 1)
+      context.fill(Path(roundedRect: rect, cornerRadius: 6), with: .color(Palette.plate.opacity(0.85)))
+      context.draw(text, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
     }
 
-    // Facility detail layer past the pinch threshold: every available IC
-    // with its half/full directional facts and ETC constraint.
-    if zoom >= Self.detailZoomThreshold {
+    if detail {
       drawFacilityDetail(
         in: &context,
         point: point,
@@ -711,7 +666,7 @@ struct WholeShutoNetworkOverviewView: View {
       )
     }
 
-    drawPlanningOverlay(in: &context, point: point)
+    drawPlanningOverlay(in: &context, width: width, point: point)
   }
 
   private func drawFacilityDetail(
@@ -791,6 +746,7 @@ struct WholeShutoNetworkOverviewView: View {
 
   private func drawPlanningOverlay(
     in context: inout GraphicsContext,
+    width: Double,
     point: (NetworkOverviewLayout.Point) -> CGPoint
   ) {
     func drawMark(
@@ -817,10 +773,11 @@ struct WholeShutoNetworkOverviewView: View {
         at: center,
         anchor: .center
       )
+      let labelWidth = Double(mark.nameJA.count) * 13 + 12
       let labelFrame = CGRect(
-        x: center.x + 12,
-        y: center.y - 9,
-        width: Double(mark.nameJA.count) * 13 + 12,
+        x: min(max(center.x - labelWidth / 2, 4), width - labelWidth - 4),
+        y: center.y + (glyph == "入" ? -35 : 16),
+        width: labelWidth,
         height: 18
       )
       context.fill(
@@ -837,39 +794,6 @@ struct WholeShutoNetworkOverviewView: View {
     }
 
     if let entrance = overlay.entranceMark {
-      // Circuit-sheet start grid: a checkered bar across the carriageway
-      // just ahead of the entrance, oriented along the nearest member
-      // route segment. Pure presentation.
-      if !overlay.highlightedRouteIDs.isEmpty,
-        let angle = nearestHighlightedSegmentAngle(to: entrance.point)
-      {
-        let center = point(entrance.point)
-        context.drawLayer { layer in
-          layer.translateBy(
-            x: center.x + cos(angle) * 20,
-            y: center.y + sin(angle) * 20
-          )
-          layer.rotate(by: Angle(radians: angle))
-          for column in 0..<2 {
-            for row in 0..<6 {
-              let cell = CGRect(
-                x: Double(column) * 5 - 5,
-                y: Double(row) * 5 - 15,
-                width: 5,
-                height: 5
-              )
-              layer.fill(
-                Path(cell),
-                with: .color(
-                  (column + row) % 2 == 0
-                    ? Color.white.opacity(0.92)
-                    : Palette.plate
-                )
-              )
-            }
-          }
-        }
-      }
       drawMark(entrance, glyph: "入", color: KaidoInk.accentCool)
     }
     if let exit = overlay.exitMark {
@@ -898,34 +822,6 @@ struct WholeShutoNetworkOverviewView: View {
       )
     }
   }
-
-  /// Direction of the nearest highlighted-route segment to a design-space
-  /// point, used to orient the entrance start grid across the carriageway.
-  private func nearestHighlightedSegmentAngle(
-    to target: NetworkOverviewLayout.Point
-  ) -> Double? {
-    var best: (distance: Double, angle: Double)?
-    for polyline in layout.polylines
-    where overlay.highlightedRouteIDs.contains(polyline.routeID) {
-      let points = polyline.points
-      guard points.count > 1 else { continue }
-      for index in stride(from: 0, to: points.count - 1, by: 2) {
-        let a = points[index]
-        let b = points[min(index + 2, points.count - 1)]
-        let midX = (a.x + b.x) / 2
-        let midY = (a.y + b.y) / 2
-        let distance =
-          (midX - target.x) * (midX - target.x)
-          + (midY - target.y) * (midY - target.y)
-        if best == nil || distance < best!.distance {
-          best = (distance, atan2(b.y - a.y, b.x - a.x))
-        }
-      }
-    }
-    return best?.angle
-  }
-
-  // MARK: - Water
 
   /// Coarse Tokyo Bay coastline, land side from Isogo up around the bay to
   /// Ichikawa, closed through open water. Deliberately stylized context —
@@ -1062,7 +958,7 @@ private enum NetworkOverviewPlaceGlyph {
     _ icon: NetworkOverviewLayout.PlaceIcon,
     at center: CGPoint,
     color: Color,
-    plate: Color,
+    plate: Color?,
     context: inout GraphicsContext
   ) {
     let box = CGRect(
@@ -1071,16 +967,18 @@ private enum NetworkOverviewPlaceGlyph {
       width: 24,
       height: 32
     )
-    let plateRect = box.insetBy(dx: -3, dy: -2)
-    context.fill(
-      Path(roundedRect: plateRect, cornerRadius: 8),
-      with: .color(plate)
-    )
-    context.stroke(
-      Path(roundedRect: plateRect, cornerRadius: 8),
-      with: .color(color.opacity(0.4)),
-      style: StrokeStyle(lineWidth: 1)
-    )
+    if let plate {
+      let plateRect = box.insetBy(dx: -3, dy: -2)
+      context.fill(
+        Path(roundedRect: plateRect, cornerRadius: 8),
+        with: .color(plate)
+      )
+      context.stroke(
+        Path(roundedRect: plateRect, cornerRadius: 8),
+        with: .color(color.opacity(0.4)),
+        style: StrokeStyle(lineWidth: 1)
+      )
+    }
 
     func p(_ x: Double, _ y: Double) -> CGPoint {
       CGPoint(

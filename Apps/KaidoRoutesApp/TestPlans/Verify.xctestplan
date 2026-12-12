@@ -42,7 +42,8 @@
         "KaidoProductJourneyUITests/testWholeShutoLongSurfaceAccessExposesLiveNavigation()",
         "KaidoProductJourneyUITests/testWholeShutoSettingsSwitchHighwayPreference()",
         "ProviderGuidedDriveUITests/testPlaceListsEveryWayAndAProviderRouteDrivesWithoutReview()",
-        "RouteExperienceUITests/testDayAndNightCatalogExposeRouteReferences()"
+        "RouteExperienceUITests/testDayAndNightCatalogExposeRouteReferences()",
+        "RouteExperienceUITests/testPreviewFollowsPagingAndListWithoutChoosingAnEntrance()"
       ],
       "target" : {
         "containerPath" : "container:KaidoRoutesApp.xcodeproj",

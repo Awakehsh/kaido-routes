@@ -5363,7 +5363,10 @@ final class WholeShutoProductModelTests: XCTestCase {
     // the minimum band instead of Kasumigaseki on the course.
     XCTAssertEqual(model.circuitExitFacilityID, "shuto.ic.4.gaien")
     XCTAssertEqual(model.circuitPairingBand, .minimum(yen: 300))
+    let preview = model.circuitPairingCoordinates
+    XCTAssertFalse(preview.isEmpty)
     XCTAssertTrue(model.startCircuitJourney())
+    XCTAssertEqual(model.selectedRoute?.coordinates, preview)
     await waitForLiveNavigationPreparation(model)
     XCTAssertEqual(model.phase, .review)
     XCTAssertTrue(model.canStartLiveNavigation)

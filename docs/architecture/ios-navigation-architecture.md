@@ -962,7 +962,12 @@ projection cache under the same exact identity. Live start is disabled until
 all three are ready, consumes that prepared runtime once, and constructs the
 Core Location controller last.
 Switching routes or destroying the model cancels admission, runtime, and route
-thumbnail preparation so stale work cannot publish or accumulate. SwiftUI
+preview preparation so stale work cannot publish or accumulate. The catalog
+keeps the ordered coordinates of the same representative traversal used for
+its metrics. The pairing task derives a single traversal for display with
+the resolved endpoints. This presentation geometry has no route authority.
+Starting the journey still plans the requested lap count and validates the
+exact route. SwiftUI
 getters never re-run `ShutoJunctionGuidanceCompiler` while driving. For spoken
 navigation, `AVSpeechGuidanceOutput` resolves only an eligible explicit voice
 preference or the system locale default; complete installed-voice enumeration

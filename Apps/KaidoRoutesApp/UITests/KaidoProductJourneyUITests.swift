@@ -9,8 +9,7 @@ final class KaidoProductJourneyUITests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["-WHOLE-SHUTO-RECOMMENDED-LIVE-ROUTE-PREVIEW", "-app.kaidoroutes.language.interface", "en"]
     app.launchSilently()
-    let circuit = element("whole-shuto-circuit-option-shuto.circuit.wangan-daikoku-run", in: app)
-    XCTAssertTrue(circuit.waitForExistence(timeout: 8))
+    let circuit = previewCircuit("shuto.circuit.wangan-daikoku-run", in: app)
     circuit.tap()
     let use = element("whole-shuto-start-circuit", in: app)
     XCTAssertTrue(use.waitForExistence(timeout: 5))
@@ -198,6 +197,10 @@ final class KaidoProductJourneyUITests: XCTestCase {
     )
     XCTAssertEqual(element("whole-shuto-brand", in: app).label, "KAIDO")
     let networkMap = element("whole-shuto-network-map", in: app)
+    // Collapsing the catalog returns to the complete, unhighlighted network.
+    element("whole-shuto-planning-dock-handle", in: app).tap()
+    let summary = element("whole-shuto-planning-dock-summary", in: app)
+    XCTAssertTrue(summary.waitForExistence(timeout: 3))
     let browseValue = networkMap.value as? String ?? ""
     XCTAssertFalse(
       browseValue.contains("C1"),
@@ -211,7 +214,8 @@ final class KaidoProductJourneyUITests: XCTestCase {
       browseValue.contains("东京塔"),
       "The small diagram names Tokyo Tower in the interface language"
     )
-    XCTAssertTrue(element("whole-shuto-current-location", in: app).exists)
+    summary.tap()
+    XCTAssertTrue(element("whole-shuto-current-location", in: app).waitForExistence(timeout: 3))
     // The network map carries its OSM credit in a corner just above the
     // dock; the licence text stays one step away in Settings.
     let credit = element("whole-shuto-map-credit", in: app)
@@ -274,6 +278,7 @@ final class KaidoProductJourneyUITests: XCTestCase {
       "whole-shuto-circuit-option-shuto.circuit.c1-inner",
       in: app
     ).tap()
+    XCTAssertTrue(element("whole-shuto-circuit-back", in: app).waitForExistence(timeout: 3))
     let litC1 = XCTNSPredicateExpectation(
       predicate: NSPredicate(
         format: "value CONTAINS %@",
@@ -830,11 +835,7 @@ final class KaidoProductJourneyUITests: XCTestCase {
     ]
     app.launchSilently()
 
-    let circuitCard = element(
-      "whole-shuto-circuit-option-shuto.circuit.c2-inner-bayshore",
-      in: app
-    )
-    XCTAssertTrue(circuitCard.waitForExistence(timeout: 5))
+    let circuitCard = previewCircuit("shuto.circuit.c2-inner-bayshore", in: app)
     circuitCard.tap()
     allowLocationWhenInUse()
     XCTAssertTrue(
@@ -2170,11 +2171,7 @@ final class KaidoProductJourneyUITests: XCTestCase {
     ]
     app.launchSilently()
 
-    let circuit = element(
-      "whole-shuto-circuit-option-\(circuitID)",
-      in: app
-    )
-    XCTAssertTrue(circuit.waitForExistence(timeout: 5))
+    let circuit = previewCircuit(circuitID, in: app)
     if circuitID == "shuto.circuit.scenic-grand-tour" {
       let parkingStop = element("whole-shuto-circuit-destination-\(circuitID)", in: app)
       XCTAssertTrue(parkingStop.exists)
@@ -2498,6 +2495,22 @@ final class KaidoProductJourneyUITests: XCTestCase {
     ]
     app.launchSilently()
     return app
+  }
+
+  // Offscreen pages exist in the accessibility tree. Choose the page in
+  // the list and verify its center is visible before tapping the card.
+  private func previewCircuit(_ id: String, in app: XCUIApplication) -> XCUIElement {
+    let all = app.buttons["whole-shuto-all-routes"]
+    XCTAssertTrue(all.waitForExistence(timeout: 5))
+    all.tap()
+    let row = app.buttons["whole-shuto-list-\(id)"]
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    row.tap()
+    let card = element("whole-shuto-circuit-option-\(id)", in: app)
+    XCTAssertTrue(card.waitForExistence(timeout: 5))
+    XCTAssertTrue(card.isHittable)
+    XCTAssertTrue(app.frame.contains(CGPoint(x: card.frame.midX, y: card.frame.midY)))
+    return card
   }
 
   private func element(

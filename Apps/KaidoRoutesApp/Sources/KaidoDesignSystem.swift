@@ -34,13 +34,7 @@ struct KaidoPalette: Equatable, Sendable {
   // provider basemap takes `mapRouteDriving` instead, for the reason given
   // there.
   //
-  // Each accent is mid-lightness in *both* palettes, which is what lets it
-  // read against a dark ground and a light one. The cost is that a control
-  // filled with an accent must label itself with `surface`, never
-  // `textPrimary`: a light label on `accentWarm` measures 2.28:1. The
-  // filled-chip assertion in `AccessibilityPresentationTests` holds that
-  // pairing, and `KRU09AccessibilityUITests` catches it on the rendered
-  // screen if a call site gets it wrong anyway.
+  // Inverted controls pair each adaptive accent with the surface ink.
   let accentWarm: KaidoColorToken
   /// Casing beneath `accentWarm`, so a route line reads as a drawn road
   /// rather than a stroke.
@@ -79,53 +73,53 @@ extension KaidoPalette {
   /// Midnight, desaturated. The operator route shields keep their own hues,
   /// so the ground stays quiet enough for them to read as information.
   static let night = KaidoPalette(
-    surface: KaidoColorToken(hex: 0x0A0C10),
-    surfacePanel: KaidoColorToken(hex: 0x10131A),
-    surfaceRaised: KaidoColorToken(hex: 0x1E232E),
-    surfaceRaisedTop: KaidoColorToken(hex: 0x212734),
-    divider: KaidoColorToken(hex: 0x282E3B),
-    textPrimary: KaidoColorToken(hex: 0xEAEEF3),
-    textSecondary: KaidoColorToken(hex: 0x9BA3B2),
-    textQuiet: KaidoColorToken(hex: 0x8892A4),
-    accentWarm: KaidoColorToken(hex: 0xC9955A),
-    accentWarmDeep: KaidoColorToken(hex: 0x7A5A32),
-    accentCool: KaidoColorToken(hex: 0x7FA8B4),
-    accentClay: KaidoColorToken(hex: 0xCE7C67),
+    surface: KaidoColorToken(hex: 0x0C141C),
+    surfacePanel: KaidoColorToken(hex: 0x161F29),
+    surfaceRaised: KaidoColorToken(hex: 0x25313C),
+    surfaceRaisedTop: KaidoColorToken(hex: 0x26323E),
+    divider: KaidoColorToken(hex: 0x33404C),
+    textPrimary: KaidoColorToken(hex: 0xF6F8FA),
+    textSecondary: KaidoColorToken(hex: 0xB0BFCD),
+    textQuiet: KaidoColorToken(hex: 0xA2B1C0),
+    accentWarm: KaidoColorToken(hex: 0xFFBD53),
+    accentWarmDeep: KaidoColorToken(hex: 0x51391E),
+    accentCool: KaidoColorToken(hex: 0x94D6FA),
+    accentClay: KaidoColorToken(hex: 0xF49D84),
     mapRouteDriving: KaidoColorToken(hex: 0x4E8FE8),
-    mapWater: KaidoColorToken(hex: 0x0B1119),
-    mapCasing: KaidoColorToken(hex: 0x161A23),
-    mapRestCore: KaidoColorToken(hex: 0x353C4C),
-    mapLeader: KaidoColorToken(hex: 0x353C4C),
-    mapPlate: KaidoColorToken(hex: 0x070910),
-    mapPlace: KaidoColorToken(hex: 0xB8A88C),
-    positionCore: KaidoColorToken(hex: 0xEAEEF3),
-    positionHalo: KaidoColorToken(hex: 0x7FA8B4),
+    mapWater: KaidoColorToken(hex: 0x0C2434),
+    mapCasing: KaidoColorToken(hex: 0x14202C),
+    mapRestCore: KaidoColorToken(hex: 0x445261),
+    mapLeader: KaidoColorToken(hex: 0x445261),
+    mapPlate: KaidoColorToken(hex: 0x0C141C),
+    mapPlace: KaidoColorToken(hex: 0xEFAE81),
+    positionCore: KaidoColorToken(hex: 0xF6F8FA),
+    positionHalo: KaidoColorToken(hex: 0x94D6FA),
     entranceHalf: KaidoColorToken(hex: 0x5E8791),
     exitHalf: KaidoColorToken(hex: 0xA5685A)
   )
 
   static let day = KaidoPalette(
-    surface: KaidoColorToken(hex: 0xF2F4F7),
+    surface: KaidoColorToken(hex: 0xEDF0F3),
     surfacePanel: KaidoColorToken(hex: 0xFFFFFF),
-    surfaceRaised: KaidoColorToken(hex: 0xFFFFFF),
+    surfaceRaised: KaidoColorToken(hex: 0xF2F5F8),
     surfaceRaisedTop: KaidoColorToken(hex: 0xFFFFFF),
     divider: KaidoColorToken(hex: 0xD9DEE6),
-    textPrimary: KaidoColorToken(hex: 0x141922),
-    textSecondary: KaidoColorToken(hex: 0x47515F),
-    textQuiet: KaidoColorToken(hex: 0x5F6978),
-    accentWarm: KaidoColorToken(hex: 0x8A5C28),
-    accentWarmDeep: KaidoColorToken(hex: 0x6B4720),
-    accentCool: KaidoColorToken(hex: 0x2F6373),
+    textPrimary: KaidoColorToken(hex: 0x111C27),
+    textSecondary: KaidoColorToken(hex: 0x485E6F),
+    textQuiet: KaidoColorToken(hex: 0x516270),
+    accentWarm: KaidoColorToken(hex: 0x9B4505),
+    accentWarmDeep: KaidoColorToken(hex: 0xFFE6BB),
+    accentCool: KaidoColorToken(hex: 0x116386),
     accentClay: KaidoColorToken(hex: 0xA3402F),
     mapRouteDriving: KaidoColorToken(hex: 0x1A5FD0),
-    mapWater: KaidoColorToken(hex: 0xDCE6EF),
-    mapCasing: KaidoColorToken(hex: 0xCDD5DE),
-    mapRestCore: KaidoColorToken(hex: 0x8A97A5),
+    mapWater: KaidoColorToken(hex: 0xBEDCE9),
+    mapCasing: KaidoColorToken(hex: 0xDCE2E7),
+    mapRestCore: KaidoColorToken(hex: 0xA4B2BE),
     mapLeader: KaidoColorToken(hex: 0x99A4B0),
     mapPlate: KaidoColorToken(hex: 0xFFFFFF),
-    mapPlace: KaidoColorToken(hex: 0x7A6A4E),
-    positionCore: KaidoColorToken(hex: 0x141922),
-    positionHalo: KaidoColorToken(hex: 0x2F6373),
+    mapPlace: KaidoColorToken(hex: 0x924421),
+    positionCore: KaidoColorToken(hex: 0x111C27),
+    positionHalo: KaidoColorToken(hex: 0x116386),
     entranceHalf: KaidoColorToken(hex: 0x4D7C89),
     exitHalf: KaidoColorToken(hex: 0xB86A5B)
   )
@@ -145,6 +139,9 @@ enum KaidoInk {
   static let textSecondary = resolve(\.textSecondary)
   static let textQuiet = resolve(\.textQuiet)
 
+  // The catalog action keeps its warm fill in sunlight. Its label stays dark.
+  static let actionFill = Color(hex: 0xFFC465)
+  static let actionInk = Color(hex: 0x20170A)
   static let accentWarm = resolve(\.accentWarm)
   static let accentWarmDeep = resolve(\.accentWarmDeep)
   static let accentCool = resolve(\.accentCool)
@@ -206,8 +203,8 @@ enum KaidoInk {
 /// information than it should.
 enum KaidoType {
   /// Drive time on a route card; the primary instruction while driving.
-  static let display = Font.system(.title, design: .rounded).weight(.bold)
-  static let title = Font.system(.title3, design: .rounded).weight(.bold)
+  static let display = Font.title.weight(.semibold)
+  static let title = Font.title3.weight(.semibold)
   /// `title`'s size at the default text size, for text that scales from it
   /// with `@ScaledMetric(relativeTo: .title3)`.
   static let titleSize: CGFloat = 20

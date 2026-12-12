@@ -112,7 +112,6 @@ struct WholeShutoMapCredit: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .environment(\.colorScheme, .dark)
     .accessibilityLabel(
       copy.resolve(
         japanese: "地図データ、\(attribution.attribution)",

@@ -31,7 +31,7 @@ final class ProviderGuidedDriveModelTests: XCTestCase {
   }
 
   private func makeDrive(
-    resolver: ProviderRouteStub = ProviderRouteStub(routes: []),
+    resolver: any WholeShutoSurfaceRouteResolving = ProviderRouteStub(routes: []),
     source: FakeLocationSource = FakeLocationSource(),
     output: RecordingSpeechOutput? = RecordingSpeechOutput()
   ) -> ProviderGuidedDriveModel {
@@ -216,6 +216,83 @@ final class ProviderGuidedDriveModelTests: XCTestCase {
     XCTAssertFalse(drive.isPositionStale)
   }
 
+  func testLocationPermissionControlsTrackingAndSpeech() {
+    let source = FakeLocationSource()
+    source.authorizationStatus = .denied
+    let output = RecordingSpeechOutput()
+    let drive = makeDrive(source: source, output: output)
+    drive.start()
+    defer { drive.end() }
+    XCTAssertEqual(drive.tracking, .denied)
+    XCTAssertFalse(source.isUpdating)
+    XCTAssertTrue(output.spokenTexts.isEmpty)
+    XCTAssertNil(drive.currentInstructionForRepeat)
+
+    source.authorizationStatus = .authorizedWhenInUse
+    source.delegate?.foregroundNavigationLocationSourceDidChangeAuthorization(source)
+    XCTAssertTrue(source.isUpdating)
+    XCTAssertTrue(output.spokenTexts.isEmpty)
+    drive.observe(start, horizontalAccuracyMeters: 5, at: now)
+    XCTAssertEqual(output.spokenTexts, ["Head north"])
+
+    source.authorizationStatus = .denied
+    source.delegate?.foregroundNavigationLocationSourceDidChangeAuthorization(source)
+    XCTAssertFalse(source.isUpdating)
+    XCTAssertFalse(source.backgroundEnabled)
+    drive.observe(end, horizontalAccuracyMeters: 5, at: now)
+    XCTAssertEqual(drive.phase, .driving)
+    XCTAssertNil(drive.stepProgress)
+  }
+
+  func testOnlyPermanentLocationFailureStopsTracking() {
+    let source = FakeLocationSource()
+    let drive = makeDrive(source: source)
+    drive.start()
+    defer { drive.end() }
+    for transient in [true, false] {
+      source.delegate?.foregroundNavigationLocationSource(
+        source, didFailWithCode: "CORE_LOCATION_FAILURE", isTransient: transient)
+      XCTAssertEqual(source.isUpdating, transient)
+      XCTAssertEqual(source.backgroundEnabled, transient)
+    }
+    XCTAssertEqual(drive.tracking, .failed)
+    XCTAssertNil(drive.currentInstructionForRepeat)
+  }
+
+  func testRerouteCannotChangeLocalRoadsToHighways() async throws {
+    let highway = route(hasHighways: true, firstStep: "Take the ramp")
+    let drive = makeDrive(resolver: ProviderRouteStub(routes: [highway]))
+    drive.start()
+    defer { drive.end() }
+    for _ in 0..<2 {
+      drive.observe(north(0.3, eastMeters: 300), horizontalAccuracyMeters: 10, at: now)
+    }
+    try await waitUntil { !drive.isRerouting }
+    XCTAssertTrue(drive.isOffRoute)
+    XCTAssertEqual(drive.route, route())
+    XCTAssertNil(drive.currentInstructionForRepeat)
+  }
+
+  func testRejoiningWithdrawsThePendingReroute() async throws {
+    let resolver = PendingProviderRoutes(routes: [route(firstStep: "Turn left")])
+    let output = RecordingSpeechOutput()
+    let drive = makeDrive(resolver: resolver, output: output)
+    drive.start()
+    defer { drive.end() }
+    for _ in 0..<2 {
+      drive.observe(north(0.3, eastMeters: 300), horizontalAccuracyMeters: 10, at: now)
+    }
+    try await resolver.waitForRequest()
+    drive.observe(north(0.6), horizontalAccuracyMeters: 5, at: now)
+    XCTAssertFalse(drive.isRerouting)
+    await resolver.release()
+    try await waitUntil { !drive.isRerouting }
+    XCTAssertFalse(drive.isOffRoute)
+    XCTAssertEqual(drive.progressFraction, 0.6, accuracy: 0.01)
+    XCTAssertEqual(drive.route, route())
+    XCTAssertFalse(output.spokenTexts.contains("Turn left"))
+  }
+
   private func waitUntil(
     _ condition: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line
   ) async throws {
@@ -228,6 +305,88 @@ final class ProviderGuidedDriveModelTests: XCTestCase {
 
 @MainActor
 final class DestinationRouteChoiceTests: XCTestCase {
+  func testChangingDestinationSupersedesPendingRouteList() async throws {
+    let coordinates = [
+      WholeShutoProductModel.previewOrigin.coordinate, WholeShutoProductModel.previewDestination.coordinate,
+    ]
+    let resolver = PendingProviderRoutes(routes: [leg(coordinates, seconds: 120)])
+    let model = WholeShutoProductModel(surfaceRouteResolver: resolver, checkpointStore: nil)
+    model.selectCurrentOrigin(WholeShutoProductModel.previewOrigin.coordinate)
+    model.selectDestinationPreview(WholeShutoProductModel.previewDestination)
+    model.planJourney()
+    try await resolver.waitForRequest()
+    let replacement = WholeShutoPlace(title: "New place", coordinate: .init(latitude: 35.64, longitude: 139.76))
+    model.selectDestinationPreview(replacement)
+    XCTAssertFalse(model.isPlanning)
+    await resolver.release()
+    for _ in 0..<200 where model.isPlanning { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(model.destination, replacement)
+    XCTAssertNil(model.destinationRouteChoice)
+  }
+
+  func testLateDestinationSearchCannotReplaceCircuitReview() async throws {
+    let resolver = PendingProviderRoutes(routes: [])
+    let model = WholeShutoProductModel(surfaceRouteResolver: resolver, checkpointStore: nil)
+    model.selectCurrentOrigin(WholeShutoProductModel.previewOrigin.coordinate)
+    model.selectDestinationPreview(WholeShutoProductModel.previewDestination)
+    model.planJourney()
+    try await resolver.waitForRequest()
+    model.selectCircuit(.c2InnerWithBayshore)
+    model.selectCircuitLaps(2)
+    await model.awaitCircuitPairingForTesting()
+    XCTAssertTrue(model.startCircuitJourney())
+    let plan = try XCTUnwrap(model.selectedRoute?.routePlan)
+    await resolver.release()
+    await model.awaitLiveNavigationPreparationForTesting()
+    XCTAssertFalse(model.isPlanning)
+    XCTAssertEqual(model.selectedRoute?.routePlan, plan)
+    XCTAssertEqual(model.circuitLaps, 2)
+    XCTAssertEqual(model.journeyEnding, .returnToOrigin)
+  }
+
+  func testVoiceControlsAndOpeningASavedRouteDuringProviderGuidance() async throws {
+    let origin = WholeShutoProductModel.previewOrigin
+    let destination = WholeShutoProductModel.previewDestination
+    let route = WholeShutoSurfaceRoute(
+      coordinates: [origin.coordinate, destination.coordinate], distanceMeters: 1_200,
+      expectedTravelTimeSeconds: 120, instructions: ["Head north"],
+      steps: [.init(instruction: "Head north", distanceMeters: 1_200)], guidanceLanguageCode: "en-US")
+    let source = FakeLocationSource()
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+    let model = WholeShutoProductModel(
+      surfaceRouteResolver: ProviderRouteStub(routes: [route]), checkpointStore: nil,
+      speechOutput: RecordingSpeechOutput(), liveLocationSource: source,
+      driveRecordPreferenceStore: defaults)
+    model.selectCurrentOrigin(origin.coordinate)
+    model.selectDestinationPreview(destination)
+    model.planJourney()
+    for _ in 0..<200 where model.isPlanning { try await Task.sleep(for: .milliseconds(10)) }
+    model.goWithDestinationRoute()
+    let drive = try XCTUnwrap(model.providerDrive)
+    XCTAssertNotNil(drive.currentInstructionForRepeat)
+    ActiveDriveControl.model = model
+    defer { ActiveDriveControl.model = nil }
+    _ = try await DriveControlIntent(action: .mute).perform()
+    XCTAssertEqual(model.speechMode, .muted)
+    XCTAssertNil(drive.currentInstructionForRepeat)
+    _ = try await DriveControlIntent(action: .unmute).perform()
+    XCTAssertEqual(model.speechMode, .full)
+    XCTAssertNotNil(drive.currentInstructionForRepeat)
+
+    let saved = WholeShutoProductModel(database: model.database, checkpointStore: nil)
+    saved.preparePreviewJourney()
+    let record = SavedRouteRecord(
+      id: "reopen", displayName: "Saved", savedAt: "2026-11-11T00:00:00Z", origin: .authoredHere,
+      document: SharedRouteDocument(
+        evidenceState: .communityCandidate, templateParameters: saved.savedRouteTemplateParameters,
+        routePlan: try XCTUnwrap(saved.selectedRoute?.routePlan)))
+    XCTAssertTrue(model.openSavedRoute(record, origin: origin.coordinate))
+    XCTAssertEqual(model.phase, .review)
+    XCTAssertNil(model.providerDrive)
+    XCTAssertFalse(source.isUpdating)
+    XCTAssertFalse(source.backgroundEnabled)
+  }
+
   func testIdenticalProviderPathIsListedOnceAsKaidoWithTheProviderTime() throws {
     let planner = try ShutoRoutePlanner(database: WholeShutoNetworkCatalog.bundled())
     let origin = ShutoCoordinate(latitude: 35.6812, longitude: 139.7671)
@@ -273,6 +432,35 @@ final class DestinationRouteChoiceTests: XCTestCase {
     return WholeShutoSurfaceRoute(
       coordinates: coordinates, distanceMeters: meters, expectedTravelTimeSeconds: seconds,
       instructions: [])
+  }
+}
+
+/// Completes even when cancelled, as an in-flight provider response can.
+private actor PendingProviderRoutes: WholeShutoSurfaceRouteResolving {
+  let routes: [WholeShutoSurfaceRoute]
+  private var request: CheckedContinuation<Void, Never>?
+
+  init(routes: [WholeShutoSurfaceRoute]) { self.routes = routes }
+
+  func route(from origin: ShutoCoordinate, to destination: ShutoCoordinate) async -> WholeShutoSurfaceRoute? {
+    await WholeShutoPreviewSurfaceRouteResolver().route(from: origin, to: destination)
+  }
+
+  func providerRoutes(from origin: ShutoCoordinate, to destination: ShutoCoordinate) async
+    -> [WholeShutoSurfaceRoute]
+  {
+    await withCheckedContinuation { request = $0 }
+    return routes
+  }
+
+  func waitForRequest() async throws {
+    for _ in 0..<500 where request == nil { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertNotNil(request)
+  }
+
+  func release() {
+    request?.resume()
+    request = nil
   }
 }
 

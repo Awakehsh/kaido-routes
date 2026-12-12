@@ -27,6 +27,8 @@ final class ProviderGuidedDriveUITests: XCTestCase {
     let provider = app.buttons["destination-route-option-0"]
     XCTAssertTrue(provider.waitForExistence(timeout: 15))
     XCTAssertTrue(provider.label.contains("国道15号"), provider.label)
+    // The preview takes just over four minutes. Both screens round up.
+    XCTAssertTrue(provider.label.hasPrefix("5"), provider.label)
     XCTAssertTrue(app.buttons["destination-route-option-1"].exists)
     XCTAssertFalse(app.staticTexts["普通导航"].exists)
     let list = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -37,6 +39,7 @@ final class ProviderGuidedDriveUITests: XCTestCase {
     app.buttons["destination-route-go"].tap()
     let instruction = app.staticTexts["provider-drive-instruction"]
     XCTAssertTrue(instruction.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["5 分钟 · 3.2 km"].exists)
     XCTAssertFalse(app.descendants(matching: .any)["whole-shuto-journey-review"].exists)
     let drive = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     drive.name = "Provider-guided drive"

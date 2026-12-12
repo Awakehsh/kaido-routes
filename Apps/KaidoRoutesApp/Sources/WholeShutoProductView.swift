@@ -270,7 +270,7 @@ struct WholeShutoProductView: View {
       languageSettings.interfaceLocale
     )
     .onChange(of: scenePhase, initial: true) { _, newPhase in
-      planningLocation.setForeground(newPhase == .active && !isDriving)
+      planningLocation.setForeground(newPhase == .active && !isDriving && model.providerDrive == nil)
       Task {
         await model.handleScenePhase(newPhase.productRuntimePhase)
       }
@@ -885,6 +885,7 @@ struct WholeShutoProductView: View {
       .fontDesign(.rounded)
       .tracking(1.7)
       .foregroundStyle(KaidoInk.textPrimary)
+      .dynamicTypeSize(...DynamicTypeSize.large)
       .accessibilityIdentifier("whole-shuto-brand")
       .fixedSize()
       .padding(.horizontal, 9)
@@ -933,7 +934,7 @@ struct WholeShutoProductView: View {
 
   private var mapModeControl: some View {
     let layout =
-      usesExpandedTextLayout
+      usesExpandedTextLayout && !dynamicTypeSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(spacing: 0))
       : AnyLayout(HStackLayout(spacing: 0))
 
@@ -982,8 +983,9 @@ struct WholeShutoProductView: View {
     } label: {
       HStack(spacing: 4) {
         Image(systemName: symbol)
-        Text(label)
+        if !dynamicTypeSize.isAccessibilitySize { Text(label) }
       }
+      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
       .font(.caption.weight(.black))
       .fontDesign(.rounded)
       .foregroundStyle(
@@ -1004,6 +1006,7 @@ struct WholeShutoProductView: View {
     .buttonStyle(.plain)
     .frame(minWidth: 44, minHeight: 44)
     .contentShape(Capsule())
+    .accessibilityLabel(label)
     .accessibilityIdentifier("whole-shuto-map-\(mode.rawValue.lowercased())")
   }
 
@@ -1244,13 +1247,17 @@ struct WholeShutoProductView: View {
       if let circuit = model.selectedCircuit {
         selectedCircuitPanel(circuit)
       } else {
+        let fullWidthCards = dynamicTypeSize.isAccessibilitySize
         ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 10) {
+          HStack(alignment: .top, spacing: 10) {
             ForEach(model.bundledCircuits) { circuit in
               circuitCard(circuit)
+                .containerRelativeFrame(.horizontal) { width, _ in fullWidthCards ? width : 288 }
             }
           }
+          .scrollTargetLayout(isEnabled: fullWidthCards)
         }
+        .scrollTargetBehavior(.viewAligned)
 
         // What the numbers are and are not, in one line. The sentence this
         // replaces spent its second half explaining what a reference value
@@ -1280,7 +1287,10 @@ struct WholeShutoProductView: View {
   /// tile keeps the full wording as its accessibility label, which is both
   /// what VoiceOver should read and what the UI tests select on.
   private var homeEntryRow: some View {
-    HStack(spacing: KaidoSpace.sm) {
+    let layout = dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: KaidoSpace.sm))
+      : AnyLayout(HStackLayout(spacing: KaidoSpace.sm))
+    return layout {
       homeEntryTile(
         caption: copy.resolve(
           japanese: "保存", simplifiedChinese: "已保存", english: "SAVED"
@@ -1392,8 +1402,8 @@ struct WholeShutoProductView: View {
           .minimumScaleFactor(0.8)
       }
       .foregroundStyle(tint)
-      .frame(maxWidth: .infinity)
-      .frame(height: 58)
+      .padding(.vertical, 6)
+      .frame(maxWidth: .infinity, minHeight: 58)
       .background(KaidoInk.surfaceRaised)
       .clipShape(
         RoundedRectangle(cornerRadius: KaidoRadius.control, style: .continuous)
@@ -1796,7 +1806,7 @@ struct WholeShutoProductView: View {
       )
       .font(KaidoType.caption)
       .foregroundStyle(KaidoInk.accentCool)
-      .lineLimit(1)
+      .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
       .accessibilityIdentifier(
         "whole-shuto-circuit-destination-\(circuit.circuitID)"
       )
@@ -1804,7 +1814,7 @@ struct WholeShutoProductView: View {
       Text(stop)
         .font(KaidoType.caption)
         .foregroundStyle(KaidoInk.accentCool)
-        .lineLimit(1)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         .accessibilityIdentifier(
           "whole-shuto-circuit-pa-stops-\(circuit.circuitID)"
         )
@@ -1814,7 +1824,7 @@ struct WholeShutoProductView: View {
       Text(landmark)
         .font(KaidoType.caption)
         .foregroundStyle(KaidoInk.textQuiet)
-        .lineLimit(1)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
     }
   }
 
@@ -1842,7 +1852,10 @@ struct WholeShutoProductView: View {
         planningLocation.requestCurrentLocation()
       }
     } label: {
-      HStack(alignment: .center, spacing: KaidoSpace.md) {
+      let layout = dynamicTypeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: KaidoSpace.md))
+        : AnyLayout(HStackLayout(alignment: .center, spacing: KaidoSpace.md))
+      layout {
         ZStack(alignment: .topTrailing) {
           if let preview = model.circuitPreviewsByID[circuit.circuitID],
             preview.points.count > 1
@@ -1897,7 +1910,7 @@ struct WholeShutoProductView: View {
             Text(circuit.displayName(for: languageSettings.interfaceLocale))
               .font(KaidoType.headline)
               .foregroundStyle(KaidoInk.textSecondary)
-              .lineLimit(1)
+              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
               .truncationMode(.tail)
           }
           if let preview = model.circuitPreviewsByID[circuit.circuitID] {
@@ -1930,7 +1943,8 @@ struct WholeShutoProductView: View {
               }
               Text(distanceLabel(preview.distanceMeters))
                 .font(KaidoType.headline)
-                .foregroundStyle(KaidoInk.textQuiet)
+                .foregroundStyle(KaidoInk.textSecondary)
+                .background(KaidoInk.surfaceRaised)
                 .monospacedDigit()
             }
             .lineLimit(1)
@@ -1952,7 +1966,7 @@ struct WholeShutoProductView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .padding(KaidoSpace.md)
-      .frame(width: 288, alignment: .leading)
+      .frame(maxWidth: .infinity, alignment: .leading)
       .kaidoRaised()
     }
     .buttonStyle(.plain)

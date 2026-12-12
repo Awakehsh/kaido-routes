@@ -32,13 +32,28 @@ final class WholeShutoPlanningLocationTests: XCTestCase {
     XCTAssertEqual(controller.state, .measured)
   }
 
-  private func fix(accuracy: CLLocationAccuracy) -> CLLocation {
+  func testCachedAndFutureFixesDoNotSettleThePlanningOrigin() {
+    let manager = RecordingPlanningLocationManager()
+    let controller = WholeShutoPlanningLocationController(manager: manager)
+    controller.requestCurrentLocation()
+    controller.locationManager(manager, didUpdateLocations: [
+      fix(accuracy: 12, age: 3_600), fix(accuracy: 8, age: -60),
+    ])
+    XCTAssertNil(controller.snapshot)
+    XCTAssertEqual(controller.state, .locating)
+    XCTAssertEqual(manager.stopCount, 0)
+    controller.locationManager(manager, didUpdateLocations: [fix(accuracy: 7)])
+    XCTAssertEqual(controller.state, .measured)
+    XCTAssertEqual(manager.stopCount, 1)
+  }
+
+  private func fix(accuracy: CLLocationAccuracy, age: TimeInterval = 0) -> CLLocation {
     CLLocation(
       coordinate: CLLocationCoordinate2D(latitude: 35.6586, longitude: 139.7454),
       altitude: 0,
       horizontalAccuracy: accuracy,
       verticalAccuracy: -1,
-      timestamp: Date()
+      timestamp: Date().addingTimeInterval(-age)
     )
   }
 }

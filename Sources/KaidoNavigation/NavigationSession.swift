@@ -858,10 +858,13 @@ public actor NavigationSession {
           || !onlyOnReachableBranches
             && (isBehindProgress(estimate)
               || isOnRoadLeftAtLastChoice(estimate, observation: observation)),
-        // The receiver can report half its true error. Correlated drift can
-        // place consecutive fixes on a parallel road more than three reported
-        // radii away. Require two true error radii of separation from the plan.
-        isClearOfRemainingPlan(edgeDistancesMeters, clearanceMeters: 4 * accuracy),
+        // Correlated drift can put two uncertain fixes on a parallel road
+        // beyond three reported radii. A HIGH match pins the branch within
+        // one radius and may be the only clear stretch before the roads meet.
+        isClearOfRemainingPlan(
+          edgeDistancesMeters,
+          clearanceMeters: (estimate.confidence == .high ? 3 : 4) * accuracy
+        ),
         // A fix scattered onto a road beside the plan or across it, even the
         // opposite carriageway, is matched there while the car drives on: a
         // reachable road is evidence only while the course runs along it. A

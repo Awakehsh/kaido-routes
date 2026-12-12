@@ -1014,10 +1014,11 @@ running beside the plan stays a candidate instead of leaving only the planned
 edge to match. A deviation needs two consecutive fixes, no more than three
 seconds apart. Each fix must lie within three accuracy radii of a reachable
 off-plan edge or a traversal more than the longitudinal window behind admitted
-progress. It must also lie more than four radii from every remaining road in
-that window or ahead, including the road the exit leads onto. The radius is
-the reported horizontal accuracy with a 5 m floor. The wider separation
-accounts for correlated drift when the receiver understates its error.
+progress. It must clear every remaining road in that window or ahead,
+including the road the exit leads onto, by more than three radii for a HIGH
+match and four for a MEDIUM or LOW match. The radius is the reported
+horizontal accuracy with a 5 m floor. The wider separation for uncertain
+matches accounts for correlated drift when the receiver understates its error.
 A fix beyond every corridor road continues a run that names a road. It starts one from the off-plan road the matcher
 placed the car on in the last 30 s once 100 m from every road of the plan it
 can be on, or by itself once farther from all of them than twice its

@@ -128,7 +128,7 @@ final class KRU09AccessibilityUITests: XCTestCase {
   func testDrivingInstructionMovesBelowTheManeuverAtAccessibilitySizes() {
     continueAfterFailure = false
     for (sizeArguments, isBelow) in [
-      ([String](), false),
+      (["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"], false),
       (["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"], true),
     ] {
       let app = XCUIApplication()
@@ -143,6 +143,12 @@ final class KRU09AccessibilityUITests: XCTestCase {
       XCTAssertTrue(instruction.waitForExistence(timeout: 15))
       let maneuver = element("whole-shuto-guidance-maneuver", in: app).frame
       let card = element("whole-shuto-guidance-card", in: app).frame
+      for frame in [card, instruction.frame, element("whole-shuto-settings", in: app).frame,
+        element("whole-shuto-map-geographic", in: app).frame]
+      {
+        XCTAssertGreaterThanOrEqual(frame.minX, app.frame.minX)
+        XCTAssertLessThanOrEqual(frame.maxX, app.frame.maxX)
+      }
       if isBelow {
         XCTAssertGreaterThanOrEqual(instruction.frame.minY, maneuver.maxY)
         XCTAssertLessThanOrEqual(instruction.frame.height, 0.4 * app.frame.height)

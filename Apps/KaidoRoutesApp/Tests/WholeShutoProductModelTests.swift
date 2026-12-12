@@ -201,6 +201,50 @@ final class WholeShutoProductModelTests: XCTestCase {
     XCTAssertEqual(recorder.activations, [])
   }
 
+  func testAudioInterruptionDuringAppSwitchKeepsProgressAndDropsPassedDirections() async throws {
+    let output = SpeechRecoveryAppOutput()
+    let model = try await speechRecoveryModel(
+      output: output, resolver: SpeechRecoveryShortStepResolver())
+    defer { model.reset() }
+    let plan = try XCTUnwrap(model.selectedRoute?.routePlan)
+    let session = try XCTUnwrap(model.liveSessionIdentity)
+    let leg = try XCTUnwrap(model.accessRoute)
+    let start = try XCTUnwrap(leg.coordinates.first)
+    let end = try XCTUnwrap(leg.coordinates.last)
+    let first = try XCTUnwrap(output.active)
+
+    output.eventHandler?(.interruptionBegan)
+    output.stop()
+    await model.handleScenePhase(.inactive)
+    await model.handleScenePhase(.background)
+    for (index, fraction) in [0.325, 0.5].enumerated() {
+      await model.consumeLiveObservationForTesting(
+        Self.liveLocationEnvelope(
+          id: "background.\(index)",
+          coordinate: Self.interpolate(from: start, to: end, fraction: fraction),
+          atMilliseconds: (index + 2) * 1_000))
+    }
+    XCTAssertTrue(model.isPlaying)
+    XCTAssertEqual(model.progressFraction, 0.5, accuracy: 0.01)
+    XCTAssertEqual(model.activeSurfaceInstruction, "Turn right at B")
+    XCTAssertEqual(output.commands.map(\.spokenText), ["Continue straight"])
+
+    await model.handleScenePhase(.active)
+    output.eventHandler?(.interruptionEnded)
+    XCTAssertNil(output.active)
+    await model.consumeLiveObservationForTesting(
+      Self.liveLocationEnvelope(
+        id: "foreground",
+        coordinate: Self.interpolate(from: start, to: end, fraction: 0.55),
+        atMilliseconds: 4_000))
+    let current = try XCTUnwrap(output.active)
+    output.eventHandler?(.didFinish(first))
+    XCTAssertEqual(model.speechStatus, .speaking(current))
+    XCTAssertEqual(output.commands.map(\.spokenText), ["Continue straight", "Turn right at B"])
+    XCTAssertEqual(model.liveSessionIdentity, session)
+    XCTAssertEqual(model.selectedRoute?.routePlan, plan)
+  }
+
   func testSpeechRecoveryStalePositionCancelsObsoleteManeuver() async throws {
     let output = SpeechRecoveryAppOutput()
     let model = try await speechRecoveryModel(output: output)

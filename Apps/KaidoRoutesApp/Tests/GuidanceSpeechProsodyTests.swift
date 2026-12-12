@@ -63,6 +63,101 @@ final class GuidanceSpeechProsodyTests: XCTestCase {
   }
 
   @MainActor
+  func testRepeatedOutputChangesReleaseAudioAndDoNotReplaySpokenSteps() throws {
+    let session = AVAudioSession.sharedInstance()
+    let notifications = NotificationCenter()
+    let recorder = AudioSessionRequestRecorder()
+    defer { recorder.uninstall() }
+    let engine = SilentSynthesizer()
+    let output = AVSpeechGuidanceOutput(
+      synthesizer: engine, audioSession: session, notifications: notifications)
+    let coordinator = try GuidanceSpeechCoordinator(expectedRoutePlanID: "route", output: output)
+    defer { coordinator.stop() }
+
+    for index in 0..<50 {
+      let command = step(index)
+      XCTAssertEqual(coordinator.submitProviderSurface(command), .scheduled(command.identity))
+      let active = try XCTUnwrap(engine.utterances.last)
+      output.speechSynthesizer(engine, didStart: active)
+      XCTAssertEqual(coordinator.status, .speaking(command.identity))
+      XCTAssertEqual(recorder.modes.last, .voicePrompt)
+      let options = try XCTUnwrap(recorder.options.last)
+      XCTAssertTrue(options.contains([.duckOthers, .interruptSpokenAudioAndMixWithOthers]))
+      for reason in [AVAudioSession.RouteChangeReason.oldDeviceUnavailable, .newDeviceAvailable] {
+        notifications.post(
+          name: AVAudioSession.routeChangeNotification, object: session,
+          userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
+      }
+      drainMainQueue()
+      XCTAssertEqual(coordinator.status, .interrupted)
+      XCTAssertEqual(recorder.activations.last, false)
+      XCTAssertEqual(recorder.deactivations.last, .notifyOthersOnDeactivation)
+      XCTAssertEqual(engine.stopRequests, index + 1)
+      XCTAssertEqual(coordinator.submitProviderSurface(command), .suppressed(.duplicate))
+      XCTAssertEqual(recorder.activations.last, false)
+      output.speechSynthesizer(engine, didFinish: active)
+      XCTAssertFalse(coordinator.completedIdentities.contains(command.identity))
+    }
+    XCTAssertEqual(engine.utterances.count, 50)
+    XCTAssertEqual(recorder.deactivations.count, 50)
+  }
+
+  @MainActor
+  func testInterruptionDuringLeadInAllowsOnlyTheCurrentStepAfterRecovery() throws {
+    let session = AVAudioSession.sharedInstance()
+    let notifications = NotificationCenter()
+    let recorder = AudioSessionRequestRecorder()
+    defer { recorder.uninstall() }
+    let engine = SilentSynthesizer()
+    let output = AVSpeechGuidanceOutput(
+      synthesizer: engine, audioSession: session, notifications: notifications)
+    let coordinator = try GuidanceSpeechCoordinator(expectedRoutePlanID: "route", output: output)
+    defer { coordinator.stop() }
+    let first = step(0)
+    let next = step(1)
+    XCTAssertEqual(coordinator.submitProviderSurface(first), .scheduled(first.identity))
+    let obsolete = try XCTUnwrap(engine.utterances.last)
+    XCTAssertGreaterThanOrEqual(obsolete.preUtteranceDelay, 0.6)
+    notifications.post(
+      name: AVAudioSession.interruptionNotification, object: session,
+      userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+    drainMainQueue()
+    XCTAssertEqual(recorder.activations, [true, false])
+    XCTAssertFalse(coordinator.startedIdentities.contains(first.identity))
+
+    recorder.denyActivation = true
+    XCTAssertEqual(coordinator.submitProviderSurface(next), .failed(.audioSessionActivationFailed))
+    let attempts = recorder.activations.count
+    for _ in 0..<100 { _ = coordinator.submitProviderSurface(next) }
+    XCTAssertEqual(recorder.activations.count, attempts)
+    recorder.denyActivation = false
+    notifications.post(
+      name: AVAudioSession.interruptionNotification, object: session,
+      userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue])
+    drainMainQueue()
+    XCTAssertEqual(engine.utterances.count, 1)
+    XCTAssertEqual(coordinator.submitProviderSurface(next), .scheduled(next.identity))
+    let current = try XCTUnwrap(engine.utterances.last)
+    output.speechSynthesizer(engine, didStart: current)
+    output.speechSynthesizer(engine, didCancel: obsolete)
+    XCTAssertEqual(coordinator.status, .speaking(next.identity))
+    XCTAssertEqual(recorder.activations.last, true)
+    output.speechSynthesizer(engine, didFinish: current)
+    XCTAssertEqual(coordinator.status, .idle)
+    XCTAssertEqual(
+      recorder.deactivations, [.notifyOthersOnDeactivation, .notifyOthersOnDeactivation])
+    XCTAssertEqual(engine.spokenTexts, [first.spokenText, next.spokenText])
+  }
+
+  private func step(_ index: Int) -> GuidanceSpeechCommand {
+    GuidanceSpeechCommand(
+      identity: GuidanceSpeechIdentity(
+        promptID: "step.\(index)", anchorID: "PROVIDER_SURFACE_STEP",
+        anchorOccurrenceID: "step.\(index)"),
+      routePlanID: "route", languageCode: "en-US", spokenText: "Instruction \(index)")
+  }
+
+  @MainActor
   func testAudioSessionNotificationsPostedOffTheMainThreadAreHandledInOrder() {
     let notifications = NotificationCenter()
     let session = AVAudioSession.sharedInstance()
@@ -188,23 +283,32 @@ final class AudioSessionRequestRecorder {
   private(set) var categories: [AVAudioSession.Category] = []
   private(set) var modes: [AVAudioSession.Mode] = []
   private(set) var activations: [Bool] = []
+  private(set) var options: [AVAudioSession.CategoryOptions] = []
+  private(set) var deactivations: [AVAudioSession.SetActiveOptions] = []
+  var denyActivation = false
   private var restorations: [(Method, IMP)] = []
 
   init() {
     let category: @convention(block) (
       AVAudioSession, NSString, NSString, UInt, UnsafeMutablePointer<NSError?>?
-    ) -> Bool = { [unowned self] _, category, mode, _, _ in
+    ) -> Bool = { [unowned self] _, category, mode, rawOptions, _ in
       MainActor.assumeIsolated {
         categories.append(AVAudioSession.Category(rawValue: category as String))
+        options.append(.init(rawValue: rawOptions))
         modes.append(AVAudioSession.Mode(rawValue: mode as String))
       }
       return true
     }
     let activation: @convention(block) (
       AVAudioSession, Bool, UInt, UnsafeMutablePointer<NSError?>?
-    ) -> Bool = { [unowned self] _, active, _, _ in
-      MainActor.assumeIsolated { activations.append(active) }
-      return true
+    ) -> Bool = { [unowned self] _, active, rawOptions, error in
+      let denied = MainActor.assumeIsolated {
+        activations.append(active)
+        if !active { deactivations.append(.init(rawValue: rawOptions)) }
+        return active && denyActivation
+      }
+      if denied { error?.pointee = NSError(domain: NSOSStatusErrorDomain, code: -1) }
+      return !denied
     }
     replace(#selector(AVAudioSession.setCategory(_:mode:options:)), with: category)
     replace(#selector(AVAudioSession.setActive(_:options:)), with: activation)
@@ -239,10 +343,17 @@ private enum SpeechEngines {
 
 /// Takes utterances without speaking them.
 private final class SilentSynthesizer: AVSpeechSynthesizer {
-  private(set) var spokenTexts: [String] = []
+  private(set) var utterances: [AVSpeechUtterance] = []
+  private(set) var stopRequests = 0
+  var spokenTexts: [String] { utterances.map(\.speechString) }
 
   override func speak(_ utterance: AVSpeechUtterance) {
-    spokenTexts.append(utterance.speechString)
+    utterances.append(utterance)
+  }
+
+  override func stopSpeaking(at boundary: AVSpeechBoundary) -> Bool {
+    stopRequests += 1
+    return true
   }
 }
 

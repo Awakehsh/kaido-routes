@@ -2,6 +2,28 @@ import XCTest
 
 @MainActor
 final class RouteExperienceUITests: XCTestCase {
+  func testTunnelSettingsShowAutomaticSpeedWithoutStartingAScan() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-app.kaidoroutes.language.interface", "zh-Hans"]
+    app.launchSilently()
+    let elements = app.descendants(matching: .any)
+    XCTAssertTrue(app.buttons["whole-shuto-settings"].waitForExistence(timeout: 8))
+    app.buttons["whole-shuto-settings"].tap()
+    let settings = elements["whole-shuto-tunnel-settings"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 5))
+    settings.tap()
+    XCTAssertTrue(elements["tunnel-motion"].waitForExistence(timeout: 5))
+    XCTAssertTrue(elements["tunnel-accessory"].exists)
+    XCTAssertTrue(elements["tunnel-automatic-obd"].exists)
+    XCTAssertTrue(elements["tunnel-find-obd"].exists)
+    XCTAssertFalse(elements["tunnel-obd-status"].exists)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Tunnel positioning options"
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
   func testPreviewFollowsPagingAndListWithoutChoosingAnEntrance() {
     continueAfterFailure = false
     let app = XCUIApplication()

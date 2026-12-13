@@ -144,6 +144,12 @@ The product distinguishes what is known from what is still unconfirmed:
   loop, 252 m after the first, before which the first split's other branch
   never separates from the planned one. It is withheld rather than spoken for
   a road the car may not be on.
+- A stable phone mount, optional relative altitude and a distinctive bend
+  may improve an estimate. Device movement, vibration, changing pressure,
+  traffic and accumulated drift can still make it inaccurate. The driver
+  should follow physical signs. Vehicle data availability depends on the
+  accessory and iOS. Neither CarPlay nor an OBD2 connector alone guarantees
+  speed data. Tunnel accuracy and branch recognition require field evidence.
 - Under a tunnel or covered road the App's tunnel hooks follow the occurrence
   the matcher names. With no fixes there, or only cell-grade ones, progress
   resumes after the cover without a wrong commit, but a cue whose whole

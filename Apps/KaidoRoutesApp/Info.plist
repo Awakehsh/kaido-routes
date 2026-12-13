@@ -39,8 +39,12 @@
 	<string>public.app-category.navigation</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Kaido Routes uses a connected or selected OBD2 adapter to read vehicle speed for tunnel estimates.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Kaido Routes uses your location after you choose Current Location or start route navigation, including while the screen is locked or another app is visible during active navigation.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Kaido Routes uses motion and relative altitude during navigation to estimate tunnel progress when location is weak.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -570,6 +570,7 @@ final class WholeShutoProductModel: ObservableObject {
     let safetyLimitRouteDistanceMeters: Double
     let speedMetersPerSecond: Double
     let speedAccuracyMetersPerSecond: Double?
+    var travel: TunnelTravel
   }
 
   static let simulationReferenceSpeedMetersPerSecond = 15.0
@@ -605,6 +606,7 @@ final class WholeShutoProductModel: ObservableObject {
     didSet {
       guard phase != oldValue else { return }
       syncMapModeToPhase()
+      syncTunnelSensors()
     }
   }
   @Published private(set) var origin: WholeShutoPlace?
@@ -675,10 +677,14 @@ final class WholeShutoProductModel: ObservableObject {
   private var expresswayTimingRequestedIDs: Set<String> = []
   private var expresswayTimingPass = 0
   @Published private(set) var progressFraction = 0.0
-  @Published private(set) var isPlaying = false
+  @Published private(set) var isPlaying = false {
+    didSet { if oldValue != isPlaying { syncTunnelSensors() } }
+  }
   /// True only after the selected exact route has produced a validated
   /// foreground product runtime and the user has started live navigation.
-  @Published private(set) var isLiveDrive = false
+  @Published private(set) var isLiveDrive = false {
+    didSet { if oldValue != isLiveDrive { syncTunnelSensors() } }
+  }
   @Published private(set) var liveLocationState: WholeShutoLiveLocationState = .inactive
   @Published private(set) var routeJoinState: WholeShutoRouteJoinState =
     .unavailable
@@ -862,6 +868,14 @@ final class WholeShutoProductModel: ObservableObject {
   private var checkpointWriteGeneration = 0
   private var liveLocationFreshnessTask: Task<Void, Never>?
   private var tunnelEstimateAnchor: TunnelEstimateAnchor?
+  private var tunnelCourse: (planID: String, geometry: TunnelCourse)?
+  private var lastAccessoryObservation: Int?
+  lazy var tunnelMotion = TunnelMotionSource()
+  let speedAdapter: TunnelSpeedAdapter
+  static let motionKey = "app.kaidoroutes.tunnel.motion"
+  static let pressureKey = "app.kaidoroutes.tunnel.pressure"
+  @Published private(set) var tunnelSource: TunnelTravel.Source?
+  private var sensorsRunning = false
   private var liveMatcherWasInTunnel = false
   private let nowMillisecondsProvider: () -> Int
 
@@ -959,6 +973,7 @@ final class WholeShutoProductModel: ObservableObject {
     self.nowMillisecondsProvider = nowMillisecondsProvider
     self.languageSelectionProvider = languageSelectionProvider
     self.driveRecordPreferenceStore = driveRecordPreferenceStore
+    self.speedAdapter = TunnelSpeedAdapter(defaults: driveRecordPreferenceStore)
     self.driveHistoryStore = driveHistoryStore ?? FileDriveHistoryStore.defaultStore()
     let storedSpeechMode = driveRecordPreferenceStore.string(forKey: Self.speechModeDefaultsKey)
       .flatMap(GuidanceSpeechMode.init(rawValue:)) ?? .full
@@ -2122,6 +2137,7 @@ final class WholeShutoProductModel: ObservableObject {
       if runtimeJourneyPhase == .routeRecovery {
         return runtimeIsConfirmingPlannedExit ? .confirmingExit : .routeInterrupted
       }
+      if tunnelEstimatedProgressFraction != nil { return .tunnelEstimated }
       // The last admitted position stands until the stale-fix path says
       // otherwise; one unadmitted fix is not a weak position.
       guard runtimeOccurrenceID != nil else {
@@ -4980,9 +4996,20 @@ final class WholeShutoProductModel: ObservableObject {
         )
         guard isCurrent() else { return }
         if update.navigationSnapshot.journeyPhase == .strictRoute,
+          let reading = envelope.tunnelAccessorySpeed,
+          observation.observedAtMilliseconds > (lastAccessoryObservation ?? 0)
+        {
+          lastAccessoryObservation = observation.observedAtMilliseconds
+          consumeTunnelReading(reading, at: observation.receivedAtMilliseconds)
+        }
+        if update.navigationSnapshot.journeyPhase == .strictRoute,
           update.drawsPosition
         {
-          refreshTunnelEstimateAnchor(from: envelope)
+          if update.admittedConfidence == .high {
+            refreshTunnelEstimateAnchor(from: envelope)
+          } else if tunnelEstimateAnchor?.occurrenceID != runtimeOccurrenceID {
+            clearTunnelEstimate()
+          }
           announceRouteContextIfDue(after: update)
         } else if update.navigationSnapshot.journeyPhase == .strictRoute, isHoldingLivePosition {
           updateTunnelEstimate(
@@ -7294,43 +7321,69 @@ final class WholeShutoProductModel: ObservableObject {
     )
   }
 
+  private func syncTunnelSensors() {
+    let running = isPlaying && isLiveDrive && phase == .expressway
+    guard sensorsRunning != running else { return }
+    sensorsRunning = running
+    if running {
+      if driveRecordPreferenceStore.object(forKey: Self.motionKey) as? Bool ?? true {
+        tunnelMotion.start(usePressure: driveRecordPreferenceStore.bool(forKey: Self.pressureKey)) {
+          [weak self] reading, time in self?.consumeTunnelReading(reading, at: time)
+        }
+      }
+      speedAdapter.start { [weak self] speed, time in
+        self?.consumeTunnelReading(.obd(speed: speed), at: time)
+      }
+    } else {
+      tunnelMotion.stop()
+      speedAdapter.stop()
+      tunnelCourse = nil
+      lastAccessoryObservation = nil
+      clearTunnelEstimate()
+    }
+  }
+
+  func consumeTunnelReading(_ reading: TunnelTravel.Reading, at milliseconds: Int) {
+    guard sensorsRunning, runtimeJourneyPhase == .strictRoute,
+      let course = tunnelCourse, let anchor = tunnelEstimateAnchor,
+      course.planID == anchor.routePlanID, anchor.occurrenceID == runtimeOccurrenceID,
+      selectedRoute?.routePlan.id == course.planID
+    else { return }
+    tunnelEstimateAnchor?.travel.consume(reading, at: milliseconds, course: course.geometry)
+  }
+
   private func refreshTunnelEstimateAnchor(
     from envelope: CoreLocationObservationEnvelope
   ) {
     clearTunnelEstimate()
-    guard
-      phase == .expressway,
-      let route = selectedRoute,
-      let occurrenceID = runtimeOccurrenceID,
-      let occurrence = route.routePlan.occurrence(id: occurrenceID),
-      route.edges.indices.contains(occurrence.index),
-      let fraction = runtimeFractionAlongOccurrence,
-      fraction.isFinite,
-      (0...1).contains(fraction),
-      let way = waysByID[route.edges[occurrence.index].wayID],
-      way.tags["tunnel"] == "yes" || way.tags["covered"] == "yes",
-      let speed = envelope.observation.speedMetersPerSecond,
-      speed.isFinite,
-      speed > 0
-    else {
-      return
+    guard phase == .expressway, let route = selectedRoute, let admitted = admittedProgress,
+      let occurrenceID = runtimeOccurrenceID, occurrenceID == admitted.occurrenceID,
+      envelope.provenance.observationAgeMilliseconds <= 1_500,
+      let speed = envelope.observation.speedMetersPerSecond, (0...50).contains(speed)
+    else { return }
+
+    // Reception can disappear a few seconds before the first covered edge.
+    // Look only along the chosen occurrence sequence, never across a fork.
+    let routeDistance = admitted.distanceAlongRouteMeters
+    var cursor = routeDistance - route.edges[admitted.occurrenceIndex].lengthMeters * admitted.fractionAlongOccurrence
+    var covered = false
+    for i in admitted.occurrenceIndex..<route.edges.count {
+      if i > admitted.occurrenceIndex && route.routePlan.occurrences[i].kind == .junctionMovement { break }
+      let edge = route.edges[i]
+      let tags = waysByID[edge.wayID]?.tags
+      if tags?["tunnel"] == "yes" || tags?["covered"] == "yes" {
+        covered = true
+      } else if covered || cursor - routeDistance > 100 {
+        break
+      }
+      cursor += edge.lengthMeters
+      if !covered && cursor - routeDistance > 100 { break }
     }
-
-    let distanceBeforeOccurrence = route.edges.prefix(occurrence.index)
-      .reduce(0) { $0 + $1.lengthMeters }
-    let routeDistance =
-      distanceBeforeOccurrence
-      + route.edges[occurrence.index].lengthMeters * fraction
-    let nextDecisionIndex = route.routePlan.occurrences
-      .first {
-        $0.index > occurrence.index
-          && $0.kind == .junctionMovement
-      }?.index
-    let safetyLimit =
-      nextDecisionIndex.map {
-        route.edges.prefix($0).reduce(0) { $0 + $1.lengthMeters }
-      } ?? route.distanceMeters
-
+    guard covered, cursor > routeDistance else { return }
+    let safetyLimit = min(cursor, route.distanceMeters)
+    if tunnelCourse?.planID != route.routePlan.id {
+      tunnelCourse = (route.routePlan.id, TunnelCourse(route: route))
+    }
     tunnelEstimateAnchor = TunnelEstimateAnchor(
       routePlanID: route.routePlan.id,
       occurrenceID: occurrenceID,
@@ -7339,8 +7392,10 @@ final class WholeShutoProductModel: ObservableObject {
       routeDistanceMeters: routeDistance,
       safetyLimitRouteDistanceMeters: max(routeDistance, safetyLimit),
       speedMetersPerSecond: speed,
-      speedAccuracyMetersPerSecond:
-        envelope.observation.speedAccuracyMetersPerSecond
+      speedAccuracyMetersPerSecond: envelope.observation.speedAccuracyMetersPerSecond,
+      travel: TunnelTravel(distance: routeDistance, limit: safetyLimit, speed: speed,
+        accuracy: envelope.observation.speedAccuracyMetersPerSecond,
+        at: envelope.observation.receivedAtMilliseconds)
     )
   }
 
@@ -7373,7 +7428,8 @@ final class WholeShutoProductModel: ObservableObject {
       route.routePlan.id == anchor.routePlanID,
       runtimeOccurrenceID == anchor.occurrenceID,
       nowMilliseconds >= anchor.receivedAtMilliseconds,
-      let estimate = TunnelPositionEstimator.estimate(
+      let estimate = tunnelEstimateAnchor?.travel.estimate(at: nowMilliseconds)
+        ?? TunnelPositionEstimator.estimate(
         anchorRouteDistanceMeters: anchor.routeDistanceMeters,
         routeDistanceMeters: route.distanceMeters,
         safetyLimitRouteDistanceMeters:
@@ -7390,6 +7446,7 @@ final class WholeShutoProductModel: ObservableObject {
       tunnelEstimateAtLimit = false
       return
     }
+    tunnelSource = tunnelEstimateAnchor?.travel.source
     tunnelEstimateAtLimit = estimate.isAtLimit
     tunnelEstimatedProgressFraction = min(
       1,
@@ -7433,6 +7490,7 @@ final class WholeShutoProductModel: ObservableObject {
 
   private func clearTunnelEstimate() {
     tunnelEstimateAnchor = nil
+    tunnelSource = nil
     tunnelEstimateAtLimit = false
     tunnelEstimatedProgressFraction = nil
     tunnelEstimateUncertaintyMeters = nil

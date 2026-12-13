@@ -4321,7 +4321,25 @@ struct WholeShutoProductView: View {
       .padding(.horizontal, 16)
       .padding(.vertical, 10)
 
-      if let prompt = model.approachingSign {
+      if model.isLiveDrive, model.positionState == .tunnelEstimated,
+        !model.hasCurrentGuidancePosition, !model.isConfirmingJunction,
+        let plan = model.nextReviewedJunctionPrompt
+      {
+        HStack(spacing: 8) {
+          Text(copy.resolve(japanese: "予定標識", simplifiedChinese: "计划路牌", english: "Planned sign"))
+            .font(.subheadline)
+            .foregroundStyle(KaidoInk.textSecondary)
+          Text(shieldLabel(plan.outgoingRouteID)).junctionShield(color: routeColor(plan.outgoingRouteID))
+          Text(verbatim: plan.japaneseSignText)
+            .font(.headline)
+            .fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("whole-shuto-tunnel-plan")
+      } else if let prompt = model.approachingSign {
         if let inset = model.activeJunctionInsetPrompt {
           if !isLandscape {
             WholeShutoJunctionInset(
@@ -5067,6 +5085,15 @@ struct WholeShutoProductView: View {
           return prefix + copy.resolve(
             japanese: "トンネル内 · 推定停止、標識を確認", simplifiedChinese: "隧道内 · 推算已暂停，请看路牌",
             english: "Tunnel · Estimate paused. Follow signs.")
+        }
+        if let source = model.tunnelSource {
+          let label: String = switch source {
+          case .motion: "iPhone"
+          case .accessory: copy.resolve(japanese: "外部機器", simplifiedChinese: "外接定位", english: "Accessory")
+          case .obd: "OBD2"
+          }
+          return prefix + copy.resolve(japanese: "トンネル内 · \(label)で推定",
+            simplifiedChinese: "隧道估算 · \(label)", english: "Tunnel estimate · \(label)")
         }
         if model.liveLocationState == .available {
           return prefix
@@ -7877,6 +7904,14 @@ private struct WholeShutoSettingsView: View {
             Text(copy.resolve(japanese: "夜", simplifiedChinese: "夜间", english: "Night")).tag(KaidoMapAppearance.night)
           }
           .accessibilityIdentifier("whole-shuto-map-appearance")
+          NavigationLink {
+            TunnelPositioningSettings(model: model, adapter: model.speedAdapter)
+          } label: {
+            Label(copy.resolve(japanese: "トンネル内の測位", simplifiedChinese: "隧道定位",
+              english: "Tunnel positioning"), systemImage: "location.viewfinder")
+          }
+          .disabled(model.isLiveDrive && model.isPlaying)
+          .accessibilityIdentifier("whole-shuto-tunnel-settings")
         }
         Section {
           NavigationLink {

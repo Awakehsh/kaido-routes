@@ -20,8 +20,8 @@ whole-Shuto network snapshot, and a physical-device deployment path.
 
 Live navigation is deliberately narrow: it is admitted only for a route whose
 every junction decision is covered by the released movement bindings. Broader
-road coverage, CarPlay, tunnel dead-reckoning, and field qualification are not
-claimed. Read the [accuracy boundary](docs/product/accuracy-boundary.md)
+road coverage, a CarPlay display, and field-qualified tunnel positioning
+are not claimed. Read the [accuracy boundary](docs/product/accuracy-boundary.md)
 before trusting any guidance this product gives.
 
 ## What it does
@@ -50,6 +50,10 @@ before trusting any guidance this product gives.
   from reviewed exact JCT movements. Each stage speaks once; short approaches
   retain the final cue. Movements without approach-specific operator evidence stay silent.
   Touch outranks the route: a pan or pinch releases the camera immediately.
+- Estimates tunnel progress on the device using mounted-phone motion,
+  recognizable bends, and available accessory or OBD2 speed. Settings →
+  Tunnel positioning controls motion, barometric assistance and automatic
+  OBD2 selection. Estimates stop at unconfirmed decisions.
 - Keeps facility labels, route shields, and sign targets in Japanese, with
   Japanese, Simplified Chinese, and English interface controls and an
   independently chosen guidance-voice language.

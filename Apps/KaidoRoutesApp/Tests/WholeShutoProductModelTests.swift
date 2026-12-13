@@ -4445,6 +4445,82 @@ final class WholeShutoProductModelTests: XCTestCase {
     XCTAssertEqual(Set(contexts.map(\.identity.promptID)).count, contexts.count)
   }
 
+  func testAutomaticSpeedPrefersSavedDeviceAndRequiresUnambiguousOBDIdentity() {
+    let a = TunnelSpeedAdapter.Device(id: UUID(), name: "Veepeak")
+    let b = TunnelSpeedAdapter.Device(id: UUID(), name: "OBDII")
+    let unrelated = TunnelSpeedAdapter.Device(id: UUID(), name: "Wireless speaker")
+    XCTAssertNil(TunnelSpeedAdapter.automaticID(selected: nil, connected: []))
+    XCTAssertNil(TunnelSpeedAdapter.automaticID(selected: nil, connected: [unrelated]))
+    XCTAssertEqual(TunnelSpeedAdapter.automaticID(selected: nil, connected: [unrelated, a]), a.id)
+    XCTAssertNil(TunnelSpeedAdapter.automaticID(selected: nil, connected: [a, b]))
+    XCTAssertEqual(TunnelSpeedAdapter.automaticID(selected: b.id, connected: [a, b]), b.id)
+  }
+
+  func testC2SensorProgressStopsAtAnUnconfirmedDecision() async throws {
+    let clock = LiveTestClock()
+    let output = WholeShutoRecordingSpeechOutput()
+    let model = WholeShutoForegroundReleaseFactory.makeModel(
+      surfaceRouteResolver: WholeShutoPreviewSurfaceRouteResolver(), checkpointStore: nil,
+      liveLocationSource: WholeShutoBackgroundNavigationLocationSource(), speechOutput: output,
+      nowMillisecondsProvider: { clock.milliseconds }, languageSelectionProvider: Self.testLanguages,
+      driveRecordPreferenceStore: UserDefaults(suiteName: UUID().uuidString)!)
+    let route = try model.planner.planCircuit(
+      circuit: .c2InnerWithBayshore, entryFacilityID: "shuto.ic.c2.takinogawa",
+      exitFacilityID: "shuto.ic.5.itabashihoncho", laps: 1)
+    let record = Self.savedRouteRecord(route.routePlan, templateParameters: [
+      "source": "CIRCUIT", "preference": "RECOMMENDED", "laps": "1",
+      "circuit_id": ShutoCircuitDefinition.c2InnerWithBayshore.id,
+    ])
+    XCTAssertTrue(model.openSavedRoute(record, origin: route.entryFacility.coordinate))
+    await waitForLiveNavigationPreparation(model)
+    let started = await model.startLiveJourney()
+    XCTAssertTrue(started)
+    defer { model.reset() }
+
+    approach: for index in route.edges.indices {
+      let a = route.coordinates[index], b = route.coordinates[index + 1]
+      for fraction in Self.oneHertzFractions(from: a, to: b) {
+        clock.milliseconds += 1_000
+        await model.consumeLiveObservationForTesting(Self.liveLocationEnvelope(
+          id: "tunnel.\(clock.milliseconds)",
+          coordinate: Self.interpolate(from: a, to: b, fraction: fraction),
+          atMilliseconds: clock.milliseconds, courseDegrees: Self.bearing(from: a, to: b),
+          speedMetersPerSecond: 18))
+        if model.positionState == .tunnelEstimated, model.matcherConfidence == .high,
+          model.progressFraction * route.distanceMeters > 3_500 { break approach }
+      }
+    }
+    let start = try XCTUnwrap(model.admittedProgress)
+    let decision = try XCTUnwrap(model.nextReviewedJunctionPrompt)
+    let speech = output.commands.count
+    let recorded = model.driveRecord.recordedDistanceMeters
+    for second in 1...350 {
+      clock.milliseconds += 1_000
+      model.consumeTunnelReading(.obd(speed: 18), at: clock.milliseconds)
+      model.evaluateLiveLocationFreshness(atMilliseconds: clock.milliseconds)
+      if second == 90 {
+        XCTAssertEqual(model.tunnelSource, .obd)
+        XCTAssertEqual((model.displayedRouteFraction - start.routeProgressFraction) * route.distanceMeters,
+          1_620, accuracy: 1)
+        XCTAssertNotEqual(model.currentCoordinate, start.coordinate)
+        XCTAssertFalse(model.tunnelEstimateAtLimit)
+      }
+    }
+    XCTAssertTrue(model.tunnelEstimateAtLimit)
+    XCTAssertEqual(model.displayedRouteFraction, decision.progressFraction, accuracy: 0.00001)
+    XCTAssertEqual(model.runtimeOccurrenceID, start.occurrenceID)
+    XCTAssertEqual(model.admittedProgress, start)
+    XCTAssertEqual(model.driveRecord.recordedDistanceMeters, recorded)
+    XCTAssertFalse(model.hasCurrentGuidancePosition)
+    XCTAssertNil(model.activeJunctionInsetPrompt)
+    XCTAssertNil(model.distanceToNextReviewedJunctionMeters)
+    XCTAssertTrue(output.commands.dropFirst(speech).allSatisfy { $0.identity.anchorID == "JOURNEY_STATUS" })
+    model.reset()
+    model.consumeTunnelReading(.obd(speed: 18), at: clock.milliseconds + 500)
+    XCTAssertNil(model.tunnelSource)
+    XCTAssertNil(model.tunnelEstimatedProgressFraction)
+  }
+
   func testLiveTunnelGapCoastsPresentationWithoutAdvancingAuthority()
     async throws
   {

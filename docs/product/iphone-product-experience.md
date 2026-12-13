@@ -517,6 +517,14 @@ shows that confirmation is pending and labels the planned road separately.
 No following turn is inferred. A tunnel estimate can move both maps but
 cannot authorize an instruction. At its limit, the position stays visibly
 uncertain and distance and time estimates give way to the hold status.
+Settings → Tunnel positioning offers mounted iPhone estimation, optional
+barometric assistance, and automatic Bluetooth LE OBD2. The driver can choose
+an ELM327-compatible FFF0 adapter while parked. A saved adapter or a unique
+compatible one already connected to iOS can provide speed during navigation.
+When available, iOS accessory speed is used automatically. The banner labels
+the estimate source while it moves and shows the planned sign separately.
+A connection alone never confirms a road or promises vehicle speed.
+
 Full speech can announce a long tunnel before entry, provide occasional
 route context on long approaches, and remind the driver of prolonged signal
 loss. These are separate from the one-shot preparation and final prompts.

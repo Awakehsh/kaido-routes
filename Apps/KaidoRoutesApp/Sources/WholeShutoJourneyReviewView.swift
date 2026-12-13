@@ -55,6 +55,7 @@ struct WholeShutoJourneyReviewView: View {
     .presentationContentInteraction(.scrolls)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("whole-shuto-journey-review")
+    .onAppear { model.speedAdapter.prepareForCar() }
     .sheet(isPresented: $showsJourneyEnding) {
       WholeShutoJourneyEndingView(model: model, placeSearch: placeSearch)
         .environment(\.kaidoInterfaceLocale, interfaceLocale)

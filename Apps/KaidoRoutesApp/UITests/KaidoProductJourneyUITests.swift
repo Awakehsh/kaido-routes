@@ -966,14 +966,11 @@ final class KaidoProductJourneyUITests: XCTestCase {
     circuitCard.tap()
     let start = element("whole-shuto-start-circuit", in: app)
     XCTAssertTrue(start.waitForExistence(timeout: 10))
-    let ready = XCTNSPredicateExpectation(
-      predicate: NSPredicate(format: "isEnabled == true"),
-      object: start
-    )
-    XCTAssertEqual(
-      XCTWaiter.wait(for: [ready], timeout: 15),
-      .completed
-    )
+    // The button exists during planning. Wait for the new pairing just as
+    // on the first visit, then read the button after the dock has changed.
+    XCTAssertTrue(pairing.waitForExistence(timeout: 15))
+    XCTAssertTrue(pairing.label.contains("代々木"))
+    XCTAssertTrue(start.isEnabled)
     start.tap()
 
     let routeTitle = element("whole-shuto-route-summary-title", in: app)

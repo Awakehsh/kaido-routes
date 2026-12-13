@@ -26,6 +26,7 @@
       )[0]
     )
 
+    #expect(envelope.tunnelAccessorySpeed == nil)
     #expect(envelope.observation.source == .phone)
     #expect(envelope.provenance.deliverySource == .deviceOrUndisclosed)
     #expect(envelope.provenance.sourceInformationAvailable == false)
@@ -56,6 +57,13 @@
       )[0]
     )
 
+    #expect(accessory.tunnelAccessorySpeed != nil)
+    let stale = try accepted(accessoryAdapter.adapt(
+      [makeLocation()], receivedAt: Date(timeIntervalSince1970: 1_002))[0])
+    #expect(stale.tunnelAccessorySpeed == nil)
+    let badSpeed = try accepted(accessoryAdapter.adapt(
+      [makeLocation(speedAccuracy: 6)], receivedAt: Date(timeIntervalSince1970: 1_001))[0])
+    #expect(badSpeed.tunnelAccessorySpeed == nil)
     #expect(accessory.observation.source == .accessory)
     #expect(accessory.provenance.deliverySource == .externalAccessory)
     #expect(accessory.provenance.sourceInformationAvailable)
@@ -78,6 +86,7 @@
       )[0]
     )
 
+    #expect(field.tunnelAccessorySpeed == nil)
     #expect(field.observation.source == .wirelessCarPlay)
     #expect(field.provenance.matcherCalibrationCohort == .wirelessCarPlay)
     #expect(field.provenance.deliverySource == .deviceOrUndisclosed)

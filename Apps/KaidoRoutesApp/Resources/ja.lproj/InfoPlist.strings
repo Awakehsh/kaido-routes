@@ -1,1 +1,3 @@
 "NSLocationWhenInUseUsageDescription" = "現在地の選択時とルート案内の開始後に位置情報を使用します。ナビ中は画面ロック中や他のApp表示中も継続します。";
+"NSMotionUsageDescription" = "ナビ中にモーションと相対高度を使い、位置情報が弱いトンネル内で走行位置を推定します。";
+"NSBluetoothAlwaysUsageDescription" = "接続中または選択したOBD2アダプタから車速を読み取り、トンネル内の位置推定に使います。";

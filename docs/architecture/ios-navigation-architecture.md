@@ -194,12 +194,10 @@ spoken position-lost notice belongs to a stale fix alone, at most once per
 never run in the background; only the explicitly user-started live session does. No current path
 supplies tunnel
 dead-reckoning authority. The live adapter drives the actor's tunnel entry/exit
-and multi-observation reacquisition state. For a tagged tunnel or covered edge only, the App may
-derive a presentation-only estimate from the last HIGH route projection and
-bounded reported speed. It refreshes once per second for at most 45 seconds,
-grows an uncertainty halo, and stops before the next released junction-movement
-occurrence. Raw LOW or ambiguous coordinates cannot replace the last accepted
-route projection. This estimate never mutates `NavigationSession`, occurrence
+and multi-observation reacquisition state. Near a tagged tunnel or covered
+edge, the App may derive a bounded presentation estimate from the last HIGH
+route projection. The tunnel behavior section defines the permitted inputs,
+expiry, and limits. This estimate never mutates `NavigationSession`, occurrence
 identity, guidance emission, exit handoff, or completion.
 
 `ShutoJunctionGuidanceCompiler` compiles against the released catalog
@@ -2174,6 +2172,15 @@ Its screen direction compensates for the camera's current heading and pitch,
 including user rotation and camera animation. Preview surface heading uses the
 current route segment rather than looking a percentage of the entire leg ahead.
 
+Both maps place direction arrows in screen space, starting at the current
+ordered occurrence. The geographic map projects the same 1.2 km section
+it highlights through the current camera. During live guidance the arrows
+and road direction label require a current high-confidence position. They
+retire together on a hold, a tunnel estimate or an unresolved junction.
+The label uses directed mainline membership. C2 lacks these tags, so an
+unambiguous entrance or the last reviewed outgoing movement can supply its
+direction only along a continuous run of C2 edges.
+
 Ordinary-road maneuver icons recognize only explicit leading actions in the
 provider's supported localized instructions; unrecognized actions use a neutral
 marker. Journey phase never supplies a left or right turn. Reviewed expressway
@@ -2223,18 +2230,52 @@ When GPS observations stop:
 5. do not commit an ambiguous tunnel branch during the gap;
 6. on signal return, replay a short buffered window before confirming a new state.
 
-The current iPhone path implements the presentation portion of steps 1, 2, 4,
-and 5 for snapshot-tagged tunnel/covered edges. `TunnelPositionEstimator` uses
-the last HIGH route distance, bounded speed, and disclosed speed uncertainty;
-the App caps it at the start of the next released junction-movement occurrence
-and freezes it after 45 seconds. Both maps use this same presentation
-fraction. At the limit the banner identifies the hold and removes precise
-distances. With full speech a continuing hold permits one positioning
-reminder per three minutes, with at least 30 seconds of quiet. The reminder
-makes no claim about the current road, distance, or next movement.
-The authoritative matcher progress and
-occurrence stay unchanged, so no prompt or route transition can be emitted from
-coasting. Core Motion and field-calibrated dead reckoning remain absent.
+The iPhone builds a display anchor from a fresh HIGH projection on a covered
+edge or within 100 m of its portal on the same approach. The bound is the
+earliest of the end of continuous cover, the next released junction movement,
+and the end of the route. Each HIGH fix replaces the anchor. A plan change,
+rest, recovery, or end of the drive withdraws the estimate.
+
+Without supporting samples, the original speed-only estimate expires at
+45 seconds. Continuous evidence can drive the display-only odometer for up
+to 15 minutes, subject to the route bound and a 180 m uncertainty budget.
+An established feed gap over two seconds freezes the odometer until another
+anchor. These are experimental limits. No accuracy percentage is implied.
+
+- Core Motion samples at 10 Hz during active expressway navigation. The
+  phone screen faces the cabin. Two seconds of stable gravity calibrate the
+  forward axis and a small acceleration bias. Tilt or excessive rotation
+  disarms the mount. A change of orientation requires recalibration.
+  Relative altitude is separately authorized while parked. Its rate only
+  reduces the horizontal component of an existing displacement.
+- The course uses cumulative edge distance and signed bearings on the
+  selected traversal. Six successive heading changes spaced at least 20 m
+  apart can correct a distinctive bend within a 40 m search radius. The
+  winning alignment must improve on zero offset and beat separated
+  alternatives. The correction is applied gradually during forward travel.
+- An iOS [accessory-provided location](https://developer.apple.com/documentation/corelocation/cllocationsourceinformation/isproducedbyaccessory)
+  may supply speed independently of horizontal position. Speed accuracy
+  must be within 2 m/s and observation age at most 1.5 seconds. Car audio
+  may trigger the parked Bluetooth permission request. It cannot identify
+  the navigation transport, unlock a matcher cohort, or supply velocity.
+- Automatic OBD2 is enabled by default and requires Bluetooth permission.
+  A saved selection takes priority. Without one, only a uniquely recognized
+  OBD adapter among [system-connected devices](https://developer.apple.com/documentation/corebluetooth/cbcentralmanager/retrieveconnectedperipherals(withservices:))
+  with service FFF0 is eligible. The adapter must support FFF1 notifications
+  and FFF2 writes. Explicit discovery is limited to 12 seconds. The single
+  [vehicle speed request](https://www.csselectronics.com/pages/obd2-pid-table-on-board-diagnostics-j1979)
+  is ASCII 010D followed by carriage return. One request is outstanding at a
+  time. Header-free 41 0D replies report km/h. Reject ambiguous, late,
+  malformed, out-of-range and implausible samples. Only explicit selections
+  persist after verification. A recent valid OBD2 reading takes priority
+  over accessory speed, with mounted motion supplying turn evidence.
+
+Both maps use the same fraction. During estimation the current source,
+uncertainty state and planned sign replace exact maneuver distance. At the
+limit the banner identifies the hold. Full speech permits a position reminder
+every three minutes after at least 30 seconds of quiet. No sensor projection
+resolves a branch, issues a turn command, counts a lap, records speed,
+finishes a journey or enters the authoritative checkpoint.
 
 The location source remains active through transient `locationUnknown` errors;
 the driving status explicitly says it is reacquiring or waiting for positioning.

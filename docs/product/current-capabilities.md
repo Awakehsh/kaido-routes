@@ -245,12 +245,12 @@ internal review workbench.
   it is sticky until the driver asks for following back. A parked planning or
   review map keeps whatever frame the driver moved it to.
   Degraded, interrupted, and tunnel-estimated states
-  return to north-up instead of inventing a route heading. In a tagged tunnel
-  or covered segment, a live drive may move an amber estimated marker for at
-  most 45 seconds from the last HIGH route-resolved fix using bounded speed as
-  weak evidence. Its uncertainty halo grows continuously and the marker stops
-  before the next released junction movement; the estimate cannot advance the
-  matcher, NavigationSession, spoken guidance, exit handoff, or completion.
+  return to north-up. Near a tagged tunnel, the last reliable speed alone
+  supports up to 45 seconds of coasting. A mounted phone, usable speed from
+  an iOS location accessory, or an optional Bluetooth LE OBD2 adapter can
+  extend the estimated display. The marker holds if evidence expires, the
+  uncertainty limit is reached, or a branch is unconfirmed. The estimate
+  cannot advance the matcher, speech anchors, exit handoff, or completion.
 - With a route selected, the second map presentation is the whole-route track
   map: the entire selected route in one readable frame with every on-route
   IC, JCT, and PA always labeled, component routes visually distinct (the

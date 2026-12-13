@@ -1,6 +1,6 @@
 # Kaido Routes Privacy Policy
 
-Effective date: October 13, 2026
+Effective date: December 13, 2026
 
 Kaido Routes is a route-first driving navigation app. This policy describes
 the behavior of the current open-source iPhone release.
@@ -23,6 +23,19 @@ guidance may continue while the screen is locked or another app is visible.
 The system shows its background-location indicator. Background updates stop
 when navigation finishes, the user ends it, permission is revoked, or the
 location pipeline fails.
+
+Tunnel positioning can use a mounted iPhone's acceleration and rotation,
+optional relative altitude, and speed from a location accessory reported by
+iOS. During expressway navigation the app can also request vehicle speed
+from a compatible Bluetooth LE OBD2 adapter. Bluetooth access can be requested
+during parked review with car audio connected or when you choose to find an
+adapter. Discovery from Settings displays nearby compatible device names.
+Motion samples, altitude, Bluetooth responses, and estimated tunnel progress
+are processed locally in memory. They are not added to the drive history or
+checkpoint. The app stores the tunnel preferences and the local Bluetooth
+identifier of an adapter you select after it returns a valid speed. Forgetting
+the adapter removes that identifier. Automatic OBD2 use can be disabled
+separately in Settings.
 
 Development builds include an internal calibration mode that can keep raw
 location observations in memory during an explicitly started session. It is

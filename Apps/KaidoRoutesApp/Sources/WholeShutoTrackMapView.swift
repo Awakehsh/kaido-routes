@@ -29,6 +29,7 @@ struct WholeShutoTrackMapView: View {
   var routeDistanceMeters: Double = 0
   var showsJunction = false
   var showsCurrentProgress = true
+  let showsRouteDirection: Bool
   /// Overrides the top strip where plates never place; portrait derives it
   /// from the floating banner, landscape needs almost none.
   var labelTopInsetOverride: Double? = nil
@@ -517,32 +518,6 @@ struct WholeShutoTrackMapView: View {
         style: StrokeStyle(lineWidth: 10, lineCap: .round, lineJoin: .round))
     }
 
-    // Spacing is in screen points. A percentage of a multi-lap plan could
-    // previously put the first arrow several kilometres past the vehicle.
-    if position == nil || showsCurrentProgress {
-      var previous = layout.point(atFraction: traveled)
-      var spacing = 21.0
-      for next in layout.trackPoints where next.fraction > traveled {
-        let dx = (next.x - previous.x) * scale
-        let dy = (next.y - previous.y) * scale
-        spacing += hypot(dx, dy)
-        previous = next
-        guard spacing >= 58 else { continue }
-        spacing = 0
-        let center = place(next.x, next.y)
-        var arrow = Path()
-        arrow.move(to: CGPoint(x: -3, y: -3.5))
-        arrow.addLine(to: CGPoint(x: 1.5, y: 0))
-        arrow.addLine(to: CGPoint(x: -3, y: 3.5))
-        context.drawLayer { layer in
-          layer.translateBy(x: center.x, y: center.y)
-          layer.rotate(by: .radians(atan2(dy, dx)))
-          layer.stroke(arrow, with: .color(Palette.background),
-            style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-        }
-      }
-    }
-
     // Checkered start grid across the carriageway at the entrance.
     if let entrance = layout.facilityMarks.first(
       where: { $0.id == entryFacilityID }
@@ -594,6 +569,24 @@ struct WholeShutoTrackMapView: View {
       occupied.append(
         CGRect(x: center.x - 16, y: center.y - 16, width: 32, height: 32)
       )
+    }
+
+    // A plate can move to the other side of the road. An arrow cannot.
+    if showsRouteDirection {
+      let points = layout.points(fromFraction: traveled, toFraction: 1).map { place($0.x, $0.y) }
+      let marks = layout.facilityMarks.map { mark in
+        let point = place(mark.x, mark.y)
+        let radius: CGFloat = mark.id == entryFacilityID ? 14 : 5
+        return CGRect(x: point.x - radius, y: point.y - radius, width: 2 * radius, height: 2 * radius)
+      }
+      let arrows = RouteDirectionArrow.layout(
+        along: points,
+        in: CGRect(x: 0, y: topInset, width: width, height: visibleHeight - topInset),
+        avoiding: occupied + marks)
+      for (index, arrow) in arrows.enumerated() {
+        arrow.draw(in: &context, emphasized: position != nil && index == 0)
+        occupied.append(arrow.footprint)
+      }
     }
 
     let nextMark =

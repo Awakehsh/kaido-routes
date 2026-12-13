@@ -387,6 +387,15 @@ keeps following the near section when the inset appears. The arrow follows
 the visible road ahead, with the remaining route drawn over repeated passes
 and a dashed stroke for the portion already driven. The geographic map
 separates the same portions and outlines the immediate route.
+
+During expressway navigation, both maps place outlined white arrows along
+the road ahead. The first arrow is larger. On the track map the labels make
+room for the arrows, and the parked overview also shows the direction of
+travel. The top bar identifies the current loop and its direction of travel
+where known. On the Bayshore mainline it shows the eastbound or westbound
+direction instead. The arrows show the path through the map. The maneuver
+banner and junction inset carry the actual turn instruction.
+
 In landscape the instrument column (title, guidance
 banner, and dock) sits on the leading edge and the map owns the remaining
 width at full height; portrait keeps the floating top bar and bottom dock. Off-route network appears

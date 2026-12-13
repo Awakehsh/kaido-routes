@@ -51,6 +51,30 @@ enum SurfaceManeuver: Equatable {
   }
 }
 
+enum RoadDirection: String {
+  case inner = "内回り"
+  case outer = "外回り"
+  case east = "東行き"
+  case west = "西行き"
+
+  var loopSymbol: String? {
+    switch self {
+    case .inner: "arrow.counterclockwise"
+    case .outer: "arrow.clockwise"
+    case .east, .west: nil
+    }
+  }
+
+  func title(_ copy: KaidoInterfaceText) -> String {
+    switch self {
+    case .inner: copy.resolve(japanese: rawValue, simplifiedChinese: "内环", english: "Inner")
+    case .outer: copy.resolve(japanese: rawValue, simplifiedChinese: "外环", english: "Outer")
+    case .east: copy.resolve(japanese: rawValue, simplifiedChinese: "东行", english: "East")
+    case .west: copy.resolve(japanese: rawValue, simplifiedChinese: "西行", english: "West")
+    }
+  }
+}
+
 enum NavigationDirectionPresentation {
   static func screenAngle(bearing: Double, cameraHeading: Double, cameraPitch: Double) -> Double {
     let relative = (bearing - cameraHeading) * .pi / 180

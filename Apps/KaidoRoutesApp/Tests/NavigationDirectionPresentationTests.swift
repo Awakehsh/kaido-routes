@@ -33,6 +33,45 @@ final class NavigationDirectionPresentationTests: XCTestCase {
     }
   }
 
+  func testRouteArrowsFollowTheOrderedLoopAcrossSparseAndRepeatedVertices() throws {
+    let frame = CGRect(x: 0, y: 0, width: 300, height: 300)
+    let origin = CGPoint(x: 50, y: 50)
+    let loop = [origin, CGPoint(x: 250, y: 50), CGPoint(x: 250, y: 250),
+      CGPoint(x: 50, y: 250), origin]
+    let clockwise = RouteDirectionArrow.layout(along: loop, in: frame, avoiding: [])
+    let opposite = RouteDirectionArrow.layout(along: loop.reversed(), in: frame, avoiding: [])
+    let repeated = RouteDirectionArrow.layout(along: loop + loop, in: frame, avoiding: [])
+    XCTAssertEqual(try XCTUnwrap(clockwise.first).center, CGPoint(x: 88, y: 50))
+    XCTAssertEqual(try XCTUnwrap(clockwise.first).angle, 0)
+    XCTAssertEqual(try XCTUnwrap(opposite.first).center, CGPoint(x: 50, y: 88))
+    XCTAssertEqual(try XCTUnwrap(opposite.first).angle, .pi / 2, accuracy: 0.001)
+    XCTAssertTrue(clockwise.contains { $0.angle < 0 })
+    XCTAssertEqual(repeated.map(\.center), clockwise.map(\.center))
+  }
+
+  func testArrowsLeaveRoomForTheVehicleAndSearchPastLabelsOnTheSameRoad() throws {
+    let frame = CGRect(x: 0, y: 0, width: 320, height: 120)
+    let start = CGPoint(x: 40, y: 60)
+    let label = CGRect(x: 68, y: 50, width: 30, height: 20)
+    let points = [start, start, CGPoint(x: 140, y: 60), CGPoint(x: 480, y: 60)]
+    let arrows = RouteDirectionArrow.layout(along: points, in: frame, avoiding: [label])
+    let first = try XCTUnwrap(arrows.first)
+    XCTAssertGreaterThanOrEqual(first.center.x, label.maxX + 10)
+    XCTAssertLessThan(first.center.x, 140)
+    XCTAssertTrue(arrows.allSatisfy { frame.contains($0.center) })
+    XCTAssertTrue(RouteDirectionArrow.layout(
+      along: [start, CGPoint(x: 65, y: 60)], in: frame, avoiding: []).isEmpty)
+  }
+
+  func testLoopLabelsMatchTheSignAndDirectionOfTravel() {
+    XCTAssertEqual(RoadDirection.inner.loopSymbol, "arrow.counterclockwise")
+    XCTAssertEqual(RoadDirection.outer.loopSymbol, "arrow.clockwise")
+    XCTAssertEqual(RoadDirection.inner.title(.init(locale: .simplifiedChinese)), "内环")
+    XCTAssertEqual(RoadDirection.outer.title(.init(locale: .japanese)), "外回り")
+    XCTAssertEqual(RoadDirection.east.title(.init(locale: .english)), "East")
+    XCTAssertNil(RoadDirection.east.loopSymbol)
+  }
+
   func testFollowingAnyCardinalDirectionKeepsTheVehiclePointingForward() {
     for bearing in [0.0, 90, 180, 270] {
       for pitch in [0.0, 45, 60] {

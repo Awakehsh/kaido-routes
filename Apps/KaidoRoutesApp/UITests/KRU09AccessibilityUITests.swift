@@ -143,7 +143,10 @@ final class KRU09AccessibilityUITests: XCTestCase {
       XCTAssertTrue(instruction.waitForExistence(timeout: 15))
       let maneuver = element("whole-shuto-guidance-maneuver", in: app).frame
       let card = element("whole-shuto-guidance-card", in: app).frame
-      for frame in [card, instruction.frame, element("whole-shuto-settings", in: app).frame,
+      let road = element("whole-shuto-road-direction", in: app)
+      XCTAssertTrue(road.exists)
+      XCTAssertEqual(road.label, "B West")
+      for frame in [card, instruction.frame, road.frame, element("whole-shuto-settings", in: app).frame,
         element("whole-shuto-map-geographic", in: app).frame]
       {
         XCTAssertGreaterThanOrEqual(frame.minX, app.frame.minX)

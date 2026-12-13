@@ -152,6 +152,7 @@
 		CC16032A4A57B2D4D5239C0A /* WholeShutoJourneyEndingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE76289EC570C8F9B8864AE7 /* WholeShutoJourneyEndingView.swift */; };
 		D02C21875A52789DE2EDDBFA /* KaidoAccessibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = 660C84EF22BF710C2FA21214 /* KaidoAccessibility.swift */; };
 		D0C12CA534255F589B0F78A9 /* PreDriveEvidenceUpdateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C950684F2E5CE4A081DA2D1 /* PreDriveEvidenceUpdateView.swift */; };
+		D516926809FE43B3E381E150 /* RouteDirectionArrow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AC840D0A12EB3AE871482A2 /* RouteDirectionArrow.swift */; };
 		D5FF9F4A29A85F25F01011AF /* KaidoMapPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDCE7C8BB4AC641AC2D81189 /* KaidoMapPalette.swift */; };
 		D7B4A656D7A476D41BA5AC93 /* InternalLocationCalibrationFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03F61A93DD01F3113474B7EE /* InternalLocationCalibrationFixture.swift */; };
 		D9DA8D74EBCD52E47B1DD727 /* c1-inner-shibakoen-shiodome-product-release.json in Resources */ = {isa = PBXBuildFile; fileRef = 6924B37777ADB5A2DA1A6F86 /* c1-inner-shibakoen-shiodome-product-release.json */; };
@@ -302,6 +303,7 @@
 		94A25A3D7A56C184CE1EBC08 /* GuidanceVoiceSetupModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuidanceVoiceSetupModelTests.swift; sourceTree = "<group>"; };
 		94BB6911D0B98465D70B4B35 /* WholeShutoTrackMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WholeShutoTrackMapView.swift; sourceTree = "<group>"; };
 		94E8C76F7E6532336CDD0F93 /* GuidanceLanguagePreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuidanceLanguagePreviewView.swift; sourceTree = "<group>"; };
+		9AC840D0A12EB3AE871482A2 /* RouteDirectionArrow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteDirectionArrow.swift; sourceTree = "<group>"; };
 		9D3A347D84B33D5AAB7D8743 /* ProductPrivacyDisclosureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductPrivacyDisclosureTests.swift; sourceTree = "<group>"; };
 		9DC9AA866756A460B50F87FB /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		9DFBFBDE5334E8B0E5B08498 /* RouteExperiencePresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteExperiencePresentationTests.swift; sourceTree = "<group>"; };
@@ -614,6 +616,7 @@
 				E74868FE276DA071B41A17E1 /* ReviewedJunctionView.swift */,
 				4860344042C17F616B51F445 /* RouteAtlasAttribution.swift */,
 				E2B0BEBE0CC9DCCC94FF311F /* RouteAtlasHomeView.swift */,
+				9AC840D0A12EB3AE871482A2 /* RouteDirectionArrow.swift */,
 				CFD2D2EDE8B84321C2C4F521 /* SavedRouteLibraryModel.swift */,
 				F3B53DC4DAC4186DC2F3FEEB /* SavedRouteLibraryView.swift */,
 				5849DB86653A0BA14808142B /* SharedRouteFileDocument.swift */,
@@ -930,6 +933,7 @@
 				933250A124B4B18A5C48BF84 /* ReviewedJunctionView.swift in Sources */,
 				EEE6CCFA40BA99EB8F3A1852 /* RouteAtlasAttribution.swift in Sources */,
 				783758C2CD68B21153F5EF9A /* RouteAtlasHomeView.swift in Sources */,
+				D516926809FE43B3E381E150 /* RouteDirectionArrow.swift in Sources */,
 				8FD82720A2E114FCF69A0913 /* SVGDocumentView.swift in Sources */,
 				BCA9818AA58EB47C0C6F715D /* SavedRouteLibraryModel.swift in Sources */,
 				FA2443F23B10D16E1407FB84 /* SavedRouteLibraryView.swift in Sources */,

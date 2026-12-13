@@ -700,6 +700,7 @@ struct WholeShutoProductView: View {
           routeDistanceMeters: route.distanceMeters,
           showsJunction: model.nextReviewedJunctionPrompt != nil,
           showsCurrentProgress: model.hasCurrentGuidancePosition && !model.isHoldingLivePosition,
+          showsRouteDirection: model.phase == .review || model.showsRouteDirection,
           labelTopInsetOverride: 8,
           zoom: $trackMapZoom,
           pan: $trackMapPan,
@@ -843,6 +844,23 @@ struct WholeShutoProductView: View {
           circuitBackButton
         } else if !isActiveNavigation {
           topBarTitle
+        } else if let direction = model.activeRoadDirection, let road = model.activeRouteID {
+          HStack(spacing: 5) {
+            if let symbol = direction.loopSymbol {
+              Image(systemName: symbol)
+                .foregroundStyle(KaidoInk.accentWarm)
+                .accessibilityHidden(true)
+            }
+            Text("\(shieldLabel(road)) \(direction.title(copy))")
+              .lineLimit(1)
+              .minimumScaleFactor(0.7)
+          }
+          .font(.system(size: 16, weight: .bold))
+          .foregroundStyle(KaidoInk.textPrimary)
+          .padding(.horizontal, 10)
+          .frame(height: 36)
+          .background(KaidoInk.surfacePanel, in: Capsule())
+          .accessibilityIdentifier("whole-shuto-road-direction")
         }
         Spacer(minLength: 0)
         mapModeControl
@@ -6888,8 +6906,7 @@ private struct WholeShutoGeographicMap: View {
   /// was tapped, so the drive can pick following back up on dismissal.
   @State private var selectedMapFeature: MapFeature?
   @State private var followedBeforeFeatureSelection = false
-  @State private var cameraHeadingDegrees = 0.0
-  @State private var cameraPitchDegrees = 0.0
+  @State private var visibleCamera: MapCamera?
   private static let gestureResumeDelay = Duration.seconds(10)
   private static let userCameraDistanceRange: ClosedRange<Double> =
     120...24_000
@@ -6905,6 +6922,41 @@ private struct WholeShutoGeographicMap: View {
   ]
 
   var body: some View {
+    MapReader { proxy in
+      mapContent.overlay {
+        if visibleCamera != nil, model.showsRouteDirection {
+          directionArrows(proxy: proxy)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+      }
+    }
+  }
+
+  private func directionArrows(proxy: MapProxy) -> some View {
+    // Project the actual line after every camera change, including manual
+    // rotation and tilt. Never bridge a portion the camera cannot project.
+    var points: [CGPoint] = []
+    for coordinate in model.nearExpresswayCoordinates {
+      guard let point = proxy.convert(coordinate.mapCoordinate, to: .local) else { break }
+      points.append(point)
+    }
+    let markers = visibleFacilities.map(\.coordinate) + visibleParkingAreas.map(\.coordinate)
+      + visibleJunctionPrompts.map(\.coordinate)
+    let obstacles = markers.compactMap { coordinate -> CGRect? in
+      guard let point = proxy.convert(coordinate.mapCoordinate, to: .local) else { return nil }
+      return CGRect(x: point.x - 44, y: point.y - 13, width: 88, height: 26)
+    }
+    return Canvas { context, size in
+      let arrows = RouteDirectionArrow.layout(
+        along: points, in: CGRect(origin: .zero, size: size), avoiding: obstacles)
+      for (index, arrow) in arrows.enumerated() {
+        arrow.draw(in: &context, emphasized: index == 0)
+      }
+    }
+  }
+
+  private var mapContent: some View {
     Map(position: $camera, selection: $selectedMapFeature) {
       // The whole expressway network — both carriageways of every mainline —
       // as a muted context layer beneath the active route. It never carries
@@ -7220,29 +7272,14 @@ private struct WholeShutoGeographicMap: View {
               .fill(Color.white)
               .frame(width: 27, height: 27)
               .shadow(radius: 4)
-            Image(
-              systemName:
-                displayedHeadingDegrees == nil
-                ? "circle.fill" : "location.north.fill"
-            )
-            .font(.system(size: 13, weight: .black))
-            .foregroundStyle(
-              model.positionState == .tunnelEstimated
-                || model.positionState == .routeInterrupted
-                || model.positionState == .confirmingExit
-                || model.isHoldingLivePosition || !model.hasCurrentGuidancePosition
-                ? KaidoInk.mapPositionDegraded : KaidoInk.mapRouteDriving
-            )
-            .rotationEffect(
-              .degrees(
-                NavigationDirectionPresentation.screenAngle(
-                  bearing: displayedHeadingDegrees ?? 0,
-                  cameraHeading: cameraHeadingDegrees,
-                  cameraPitch: cameraPitchDegrees
-                )
+            WholeShutoPositionSymbol(bearing: displayedHeadingDegrees, camera: $visibleCamera)
+              .foregroundStyle(
+                model.positionState == .tunnelEstimated
+                  || model.positionState == .routeInterrupted
+                  || model.positionState == .confirmingExit
+                  || model.isHoldingLivePosition || !model.hasCurrentGuidancePosition
+                  ? KaidoInk.mapPositionDegraded : KaidoInk.mapRouteDriving
               )
-            )
-            .transaction { $0.animation = nil }
           }
           .accessibilityIdentifier("whole-shuto-current-position")
           .accessibilityLabel(positionAnnotationLabel)
@@ -7287,8 +7324,7 @@ private struct WholeShutoGeographicMap: View {
         .onChanged { _ in releaseFollowForGesture() }
     )
     .onMapCameraChange(frequency: .continuous) { context in
-      cameraHeadingDegrees = context.camera.heading
-      cameraPitchDegrees = context.camera.pitch
+      visibleCamera = context.camera
       // Only a camera the driver came to rest on defines their zoom;
       // follow-mode writes would otherwise record their own default back.
       guard !followsRoute else { return }
@@ -7674,6 +7710,23 @@ private struct WholeShutoGeographicMap: View {
         longitude: second.longitude
       )
     )
+  }
+}
+
+// MapKit can retain an annotation while rotating around its coordinate.
+// Observe the camera inside the marker so it turns even without a new fix.
+private struct WholeShutoPositionSymbol: View {
+  let bearing: Double?
+  @Binding var camera: MapCamera?
+
+  var body: some View {
+    Image(systemName: bearing == nil ? "circle.fill" : "location.north.fill")
+      .font(.system(size: 13, weight: .black))
+      .rotationEffect(.degrees(NavigationDirectionPresentation.screenAngle(
+        bearing: bearing ?? 0,
+        cameraHeading: camera?.heading ?? 0,
+        cameraPitch: camera?.pitch ?? 0)))
+      .transaction { $0.animation = nil }
   }
 }
 

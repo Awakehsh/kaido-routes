@@ -2172,6 +2172,15 @@ Its screen direction compensates for the camera's current heading and pitch,
 including user rotation and camera animation. Preview surface heading uses the
 current route segment rather than looking a percentage of the entire leg ahead.
 
+Both maps place direction arrows in screen space, starting at the current
+ordered occurrence. The geographic map projects the same 1.2 km section
+it highlights through the current camera. During live guidance the arrows
+and road direction label require a current high-confidence position. They
+retire together on a hold, a tunnel estimate or an unresolved junction.
+The label uses directed mainline membership. C2 lacks these tags, so an
+unambiguous entrance or the last reviewed outgoing movement can supply its
+direction only along a continuous run of C2 edges.
+
 Ordinary-road maneuver icons recognize only explicit leading actions in the
 provider's supported localized instructions; unrecognized actions use a neutral
 marker. Journey phase never supplies a left or right turn. Reviewed expressway

@@ -2157,6 +2157,44 @@ final class WholeShutoProductModel: ObservableObject {
     }
   }
 
+  var showsRouteDirection: Bool {
+    phase == .expressway && hasCurrentGuidancePosition && !isHoldingLivePosition
+      && (!isLiveDrive || matcherConfidence == .high)
+  }
+
+  var activeRoadDirection: RoadDirection? {
+    guard showsRouteDirection, let edge = activeExpresswayEdge,
+      let road = edge.routeMemberships.first, edge.kind == "MAINLINE"
+    else { return nil }
+    if road.directionsJA.count == 1 {
+      return RoadDirection(rawValue: road.directionsJA[0])
+    }
+    // C2 has no direction tags on the network edges. Only carry the direction
+    // from the entrance or reviewed movement along the same run of C2.
+    guard road.routeID == "C2", let route = selectedRoute, let runtimeOccurrenceID,
+      let current = route.routePlan.occurrence(id: runtimeOccurrenceID)
+    else { return nil }
+    let start: Int
+    let direction: String
+    if let previous = junctionPrompts.last(where: { $0.progressFraction <= progressFraction }) {
+      guard previous.outgoingRouteID == road.routeID,
+        let occurrence = route.routePlan.occurrence(id: previous.outgoingOccurrenceID)
+      else { return nil }
+      start = occurrence.index
+      direction = previous.outgoingDirectionJA
+    } else {
+      guard route.entryFacility.routeID == road.routeID,
+        route.entryFacility.entranceDirections.count == 1
+      else { return nil }
+      start = 0
+      direction = route.entryFacility.entranceDirections[0]
+    }
+    guard start <= current.index, route.edges[start...current.index].allSatisfy({
+      $0.routeMemberships.contains(road)
+    }) else { return nil }
+    return RoadDirection(rawValue: direction)
+  }
+
   var activeRouteID: String? {
     activeExpresswayEdge.flatMap(primaryRouteID)
   }

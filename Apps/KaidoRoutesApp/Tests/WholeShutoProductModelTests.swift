@@ -4410,6 +4410,7 @@ final class WholeShutoProductModelTests: XCTestCase {
     var previewedBeforeSpeech = false
     var sawStraightSign = false
     var confirming = false
+    var directions: Set<String> = []
     for index in route.edges.indices {
       let a = route.coordinates[index], b = route.coordinates[index + 1]
       for fraction in Self.oneHertzFractions(from: a, to: b) {
@@ -4419,8 +4420,13 @@ final class WholeShutoProductModelTests: XCTestCase {
           coordinate: Self.interpolate(from: a, to: b, fraction: fraction),
           atMilliseconds: clock.milliseconds, courseDegrees: Self.bearing(from: a, to: b),
           speedMetersPerSecond: 18))
+        if let road = model.activeRouteID, let direction = model.activeRoadDirection {
+          directions.insert(road + direction.rawValue)
+        }
         if model.isConfirmingJunction {
           confirming = true
+          XCTAssertFalse(model.showsRouteDirection)
+          XCTAssertNil(model.activeRoadDirection)
           XCTAssertNil(model.distanceToNextReviewedJunctionMeters)
           XCTAssertNil(model.activeJunctionInsetPrompt)
           XCTAssertFalse(model.canRepeatGuidance)
@@ -4435,6 +4441,7 @@ final class WholeShutoProductModelTests: XCTestCase {
       }
       if model.progressFraction > 0.80 { break }
     }
+    XCTAssertEqual(directions, ["C2内回り", "B東行き"])
     XCTAssertTrue(previewedBeforeSpeech)
     XCTAssertTrue(sawStraightSign)
     XCTAssertTrue(confirming)
@@ -4668,6 +4675,8 @@ final class WholeShutoProductModelTests: XCTestCase {
     nowMilliseconds += 46_000
     model.evaluateLiveLocationFreshness(atMilliseconds: nowMilliseconds)
     XCTAssertTrue(model.tunnelEstimateAtLimit)
+    XCTAssertFalse(model.showsRouteDirection)
+    XCTAssertNil(model.activeRoadDirection)
     XCTAssertEqual(model.displayedRouteFraction, model.tunnelEstimatedProgressFraction)
     XCTAssertEqual(model.routeProgressGeometry?.traveledCoordinates.last, model.currentCoordinate)
     XCTAssertEqual(model.progressFraction, authoritativeProgress)

@@ -18,14 +18,16 @@ extension CoreLocationObservationEnvelope {
 
 /// The display faces the cabin. Project its back normal onto the road plane
 /// so portrait and landscape mounts use the same forward axis.
-struct PhoneMount {
+package struct PhoneMount {
   private var reference: SIMD3<Double>?
   private var stableSince = 0.0
   private var last = -1.0
   private var bias = 0.0
   private var samples = 0
 
-  mutating func reading(
+  package init() {}
+
+  package mutating func reading(
     gravity g: SIMD3<Double>, acceleration a: SIMD3<Double>, rotation r: SIMD3<Double>,
     at time: Double, verticalSpeed: Double?
   ) -> TunnelTravel.Reading? {

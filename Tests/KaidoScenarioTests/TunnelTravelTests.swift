@@ -1,6 +1,6 @@
 import Foundation
-@testable import KaidoAppleAdapters
-@testable import KaidoNavigation
+import KaidoAppleAdapters
+import KaidoNavigation
 import Testing
 
 @Suite("Tunnel travel")

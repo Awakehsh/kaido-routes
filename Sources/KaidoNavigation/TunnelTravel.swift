@@ -163,7 +163,7 @@ public struct TunnelCourse: Sendable {
     bearings = result
   }
 
-  init(bearings: [(Double, Double)]) { self.bearings = bearings }
+  package init(bearings: [(Double, Double)]) { self.bearings = bearings }
 
   private func bearing(at meters: Double) -> Double {
     var lo = 0
@@ -181,7 +181,7 @@ public struct TunnelCourse: Sendable {
 
   /// Compare six successive signed changes in heading. A straight road,
   /// constant-radius arc or repeated bend has no unique alignment.
-  func correction(samples: [(distance: Double, yaw: Double)], anchor: Double, limit: Double) -> Double? {
+  package func correction(samples: [(distance: Double, yaw: Double)], anchor: Double, limit: Double) -> Double? {
     guard !bearings.isEmpty, let first = samples.first, let last = samples.last,
       samples.count == 7, abs(last.yaw - first.yaw) > 0.35
     else { return nil }

@@ -80,19 +80,7 @@ public struct GraphHopperNormalizedSurfaceRoute: Equatable, Sendable {
     translator: OSMWayPointPathTranslator
   ) throws -> SurfaceRouteCandidate {
     let evidence = try translator.translate(translationRequest)
-    let candidate = candidateWithoutSelectedPathEvidence
-    return SurfaceRouteCandidate(
-      id: candidate.id,
-      providerID: candidate.providerID,
-      coordinates: candidate.coordinates,
-      steps: candidate.steps,
-      distanceMeters: candidate.distanceMeters,
-      expectedTravelTimeSeconds: candidate.expectedTravelTimeSeconds,
-      hasHighways: candidate.hasHighways,
-      hasTolls: candidate.hasTolls,
-      advisoryNotices: candidate.advisoryNotices,
-      selectedPathEvidence: evidence
-    )
+    return candidateWithoutSelectedPathEvidence.withSelectedPathEvidence(evidence)
   }
 }
 

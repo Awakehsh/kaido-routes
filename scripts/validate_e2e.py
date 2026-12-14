@@ -2061,17 +2061,22 @@ def validate_entry_transition_admission(
             if not isinstance(successors, list) or next_id not in successors:
                 v.add(f"{context} entry edge {current_id!r} does not lead to {next_id!r}")
 
+    validate_matcher_evidence(v, events, "ENTRY_TRANSITION_EVIDENCE_OBSERVED")
+
+
+def validate_matcher_evidence(v: Validation, events: Any, event_type: str) -> None:
     if not isinstance(events, list):
         return
+    identifiers = ["observation_id"]
+    if event_type == "ROUTE_JOIN_EVIDENCE_OBSERVED":
+        identifiers.append("occurrence_id")
     for index, event in enumerate(events):
-        if not isinstance(event, dict) or event.get("type") != (
-            "ENTRY_TRANSITION_EVIDENCE_OBSERVED"
-        ):
+        if not isinstance(event, dict) or event.get("type") != event_type:
             continue
         payload = event.get("payload")
         event_context = f"when[{index}].payload"
         required_payload = {
-            "observation_id",
+            *identifiers,
             "directed_edge_id",
             "candidate_edge_ids",
             "confidence",
@@ -2080,61 +2085,9 @@ def validate_entry_transition_admission(
         }
         if not v.require_keys(payload, required_payload, event_context):
             continue
-        if not isinstance(payload["observation_id"], str) or not payload[
-            "observation_id"
-        ].strip():
-            v.add(f"{event_context}.observation_id must be non-empty")
-        if payload["confidence"] not in {"LOST", "LOW", "MEDIUM", "HIGH"}:
-            v.add(f"{event_context}.confidence is unknown")
-        if payload["source"] != "CORE_LOCATION_ROUTE_AWARE_MATCHER":
-            v.add(f"{event_context}.source is unknown")
-        candidates = payload["candidate_edge_ids"]
-        if not isinstance(candidates, list) or not all(
-            isinstance(edge_id, str) and edge_id.strip() for edge_id in candidates
-        ):
-            v.add(f"{event_context}.candidate_edge_ids must be a string array")
-        heading_error = payload["heading_error_degrees"]
-        if (
-            not isinstance(heading_error, (int, float))
-            or isinstance(heading_error, bool)
-            or not math.isfinite(heading_error)
-            or heading_error < 0
-            or heading_error > 180
-        ):
-            v.add(
-                f"{event_context}.heading_error_degrees must be finite from 0 through 180"
-            )
-
-
-def validate_route_join_evidence(v: Validation, events: Any) -> None:
-    if not isinstance(events, list):
-        return
-    for index, event in enumerate(events):
-        if not isinstance(event, dict) or event.get("type") != (
-            "ROUTE_JOIN_EVIDENCE_OBSERVED"
-        ):
-            continue
-        payload = event.get("payload")
-        event_context = f"when[{index}].payload"
-        required_payload = {
-            "observation_id",
-            "occurrence_id",
-            "directed_edge_id",
-            "candidate_edge_ids",
-            "confidence",
-            "heading_error_degrees",
-            "source",
-        }
-        if not v.require_keys(payload, required_payload, event_context):
-            continue
-        if not isinstance(payload["observation_id"], str) or not payload[
-            "observation_id"
-        ].strip():
-            v.add(f"{event_context}.observation_id must be non-empty")
-        if not isinstance(payload["occurrence_id"], str) or not payload[
-            "occurrence_id"
-        ].strip():
-            v.add(f"{event_context}.occurrence_id must be non-empty")
+        for field in identifiers:
+            if not isinstance(payload[field], str) or not payload[field].strip():
+                v.add(f"{event_context}.{field} must be non-empty")
         if payload["confidence"] not in {"LOST", "LOW", "MEDIUM", "HIGH"}:
             v.add(f"{event_context}.confidence is unknown")
         if payload["source"] != "CORE_LOCATION_ROUTE_AWARE_MATCHER":
@@ -3210,7 +3163,7 @@ def validate_scenario(path: Path, seen_ids: set[str]) -> list[str]:
         validate_released_guidance(v, given)
         validate_navigation_runtime_policy(v, given)
         validate_entry_transition_admission(v, given, scenario["when"])
-        validate_route_join_evidence(v, scenario["when"])
+        validate_matcher_evidence(v, scenario["when"], "ROUTE_JOIN_EVIDENCE_OBSERVED")
         validate_surface_egress_matcher_admission(
             v, given, scenario["when"]
         )

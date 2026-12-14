@@ -1,66 +1,21 @@
 # Kaido Routes
 
-Kaido Routes is a route-first iPhone navigation product for the Shuto
-Expressway. A driver chooses a route experience first, derives a
-direction-valid entrance and an exit or PA destination from the current origin, optionally adds a
-final destination, reviews the exact Shuto route and junction sequence, then
-navigates the journey from surface access through surface egress. Live
-navigation starts only in the foreground and only when an exact product
-release, bundled or built on the device, matches the selected route; that
-explicitly started session continues through screen lock and temporary app
-switching.
+Kaido Routes is an iPhone navigation app for the Shuto Expressway. Preview
+a course or build a custom route, choose laps and an entrance, then review
+the junctions and finish point before driving. Destination search is optional.
+
+The app supports Japanese, Simplified Chinese and English, with independent
+voice settings and Japanese road signs. See [current capabilities](docs/product/current-capabilities.md)
+and [network coverage](docs/product/network-snapshot.md).
+
+Kaido navigation starts in the foreground only when the selected route
+matches a release covering every junction decision. A started session can
+continue through screen lock and temporary app switching. See the
+[accuracy boundary](docs/product/accuracy-boundary.md) for positioning,
+road coverage and field limitations.
 
 The project is not affiliated with or endorsed by Metropolitan Expressway
 Company Limited.
-
-## Status
-
-Active product delivery. There is a real iPhone target, a bundled
-whole-Shuto network snapshot, and a physical-device deployment path.
-
-Live navigation is deliberately narrow: it is admitted only for a route whose
-every junction decision is covered by the released movement bindings. Broader
-road coverage, a CarPlay display, and field-qualified tunnel positioning
-are not claimed. Read the [accuracy boundary](docs/product/accuracy-boundary.md)
-before trusting any guidance this product gives.
-
-## What it does
-
-- Opens on a directional route preview over the Shuto network. Swipe to
-  preview another experience or collapse the panel to explore the full network
-  of 26 route entries, directional IC facilities, JCTs, and PAs.
-- Leads with a named route-experience catalog: the C1 inner and outer loops,
-  the C2 inner loop closed by the Bayshore Route, the Bayshore westbound run
-  that leaves the Bayshore at Daikoku to finish inside Daikoku PA,
-  the Yokohama-side Daikoku loop, and a scenic grand tour past Haneda, Minato
-  Mirai, and the Yokohama Bay Bridge. The last three finish at Daikoku PA. The driver picks a route, never designs
-  an entrance: selecting one derives the direction-valid pairing, offers a 1–9
-  lap count on loops, and shows a tariff band from dated operator evidence.
-- Includes PAs in destination search. A PA destination ends the Shuto route
-  inside the parking area, with no exit or onward surface leg.
-- Presents three maps for one selected route — the whole-network line map, the
-  geographic MapKit map, and a whole-route track map that fits the entire route
-  in one readable frame with every on-route IC, JCT, and PA labeled.
-- Gates every drive behind one parked review pass that combines bounded surface
-  access, the exact Shuto route, and the selected ending: return to the fixed
-  start, finish at the directional exit, or continue to another place. A missing
-  required surface leg blocks the start; exit-only journeys have no onward leg.
-- Drives with a direction-following camera, a dominant next-decision prompt,
-  junction insets, and preparation followed by final maneuver guidance drawn
-  from reviewed exact JCT movements. Each stage speaks once; short approaches
-  retain the final cue. Movements without approach-specific operator evidence stay silent.
-  Touch outranks the route: a pan or pinch releases the camera immediately.
-- Estimates tunnel progress on the device using mounted-phone motion,
-  recognizable bends, and available accessory or OBD2 speed. Settings →
-  Tunnel positioning controls motion, barometric assistance and automatic
-  OBD2 selection. Estimates stop at unconfirmed decisions.
-- Keeps facility labels, route shields, and sign targets in Japanese, with
-  Japanese, Simplified Chinese, and English interface controls and an
-  independently chosen guidance-voice language.
-
-Full behaviour and the guarantee behind each capability:
-[current capabilities](docs/product/current-capabilities.md).
-Bundled data coverage: [network snapshot](docs/product/network-snapshot.md).
 
 ## Build and run
 
@@ -94,27 +49,10 @@ swift run kaido-release validate-product \
   data/product/releases/k7-northwest-up-aoba-to-kohoku-product-release.json
 ```
 
-Every pull request runs the `verify` workflow, which classifies the changed
-paths, then runs the deterministic suites and the `Verify` Xcode test plan —
-every App unit test except the device-only physical-audio checks, plus
-route-selection, PA-ending, pairing, and live-navigation UI journeys — as
-parallel unit and UI jobs. A parallel job links the Release app with the
-iPhone's 1008 KB main-thread stack, drives it from the home to the end of a
-live drive, and fails on a crash or a stack high-water mark above 640 KB; the
-simulator's own 8 MB stack hides Release stack overflows. Documentation-only changes
-finish after the lightweight classification. The `Verification gate` job
-reports the single required result. The production joint-release validator
-checks the retained K7 product artifact as a deterministic regression anchor;
-it does not enroll the candidate whole-Shuto graph or grant live-navigation
-authority.
-
-The `iOS qualification` workflow runs only when dispatched by hand: run it
-once `verify` is green, before a road test or release.
-It runs the `Full` test plan — every App unit and UI test except the
-device-only physical-audio checks — on iOS 26, the App unit tests on iOS 18, and a
-compact accessibility matrix, and publishes a validated unsigned Release
-archive. That artifact is not signed, installable device evidence, TestFlight
-delivery, or an App Store submission.
+The [verification workflow](.github/workflows/verify.yml) selects checks by
+changed path. Before a road test or release, run [iOS qualification](.github/workflows/ios-qualification.yml)
+after verification passes. Its unsigned archive does not prove device installation.
+See the [test strategy](docs/testing/e2e-strategy.md) for coverage.
 
 ## Documentation
 

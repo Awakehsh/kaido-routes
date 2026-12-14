@@ -297,6 +297,21 @@ public struct SurfaceRouteCandidate: Codable, Equatable, Sendable {
     self.selectedPathEvidence = selectedPathEvidence
   }
 
+  func withSelectedPathEvidence(_ evidence: SurfaceSelectedPathEvidence) -> SurfaceRouteCandidate {
+    SurfaceRouteCandidate(
+      id: id,
+      providerID: providerID,
+      coordinates: coordinates,
+      steps: steps,
+      distanceMeters: distanceMeters,
+      expectedTravelTimeSeconds: expectedTravelTimeSeconds,
+      hasHighways: hasHighways,
+      hasTolls: hasTolls,
+      advisoryNotices: advisoryNotices,
+      selectedPathEvidence: evidence
+    )
+  }
+
   private enum CodingKeys: String, CodingKey {
     case id = "candidate_id"
     case providerID = "provider_id"

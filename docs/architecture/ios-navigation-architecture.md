@@ -1,431 +1,25 @@
-# iOS navigation architecture direction
+# iOS navigation architecture
 
-**Status:** accepted and implemented for the platform-light core and default
-whole-Shuto iPhone journey. The App loads the dated 2026-08-04 directed graph
-with 26 route entries, 152 IC names, 39 JCTs, and 19 PAs. The whole-network
-browse map marks classic places with licensed photographs and names a
-curated PA set at the default frame, then names those places and every
-bundled PA once pinched in. Its route-first home
-offers named experiences, automatic direction-valid entrance/exit pairing,
-1–9 laps for loops, and exact custom routes before the optional destination.
-Destination search and the journey-ending editor use an explicit Search action
-(or keyboard Search), followed by a choice of place and address. Only the chosen
-place's coordinate can be confirmed; unselected text never chooses the first
-result automatically. Bundled ICs and PAs remain locally searchable, while Apple
-MapKit supplies online place results. Empty results and service failures are
-visible; editing the query invalidates the choice and any pending old results.
-Location updates do not reset the search list or dismiss the ending editor's results.
-Automatic circuit pairing runs the reachability gates on the nearest bounded
-radial candidates plus every direction-valid member-route entrance, and ranks
-the survivors by the time to reach the course: the straight line from the origin
-to the ramp at the ~27 km/h surface-access reference plus, at the 54 km/h
-expressway reference, the approach and entry the plan drives before its first
-lap or tour pass. A loop's exit is the lowest tariff band among the exits
-reached within 3 km of the soonest exit after the final lap, ties going to the
-earlier forward exit; a tour keeps its soonest course exit. A loop whose
-journey returns to the origin is paired by `returnTripCircuitPairings`
-instead: the three gated entrances nearest by straight line, less any whose
-approach exceeds twice the straight line to the course's nearest own ramp plus
-1 km, each with the lowest band among the exits whose tail is at most its
-approach plus 3 km and at most 3 km on the course (ties to the exit nearer
-the origin, then the shorter tail; the soonest-exit rule when none
-qualifies), the lowest band of the three first. `planCircuit` and the exit
-tails end a loop's final lap at a branch back onto the approach's radial that
-leaves the lap within 900 m of its merge (`finalLapReturnGapMeters`); every
-other lap closes at the merge, and the last lap boundary marks where the tail
-begins. Release coverage
-plays no part in the ranking. A circuit plan stays on a carriageway when a
-link beside it rejoins within 10 m of the carriageway's length: at 箱崎JCT and
-芝浦JCT a link a metre shorter carries no released guidance, and a driver who
-kept to the carriageway looked off the plan. A saved route or restored drive
-re-plans its circuit and must match the stored plan exactly, so a plan stored
-before that tie-break is re-planned without it. Pairing labels access beyond 16 km as long,
-and lets the surface adapter decide whether that exact ramp is drivable instead
-of rejecting it by straight-line distance.
-The selected Kaido-owned `RoutePlan` then drives review, live navigation (and,
-in Debug builds, a labeled replay) of
-bounded surface legs, entry, expressway progress, exit, egress, finish, and
-checkpoint reconstruction. A plannable direction-valid facility route compiles
-into one exact foreground release when every junction decision on it is one of
-the 163 released movement bindings; a route through the two unreviewed 本牧JCT
-movements, such as Bayshore westbound from Daikoku-futo to Isogo, cannot.
-Malformed, mismatched, or incomplete plans remain fail-closed with their
-precise release blocker.
-
-`ShutoNetworkDatabase` preserves graph bounds, explicit limitations, official
-catalog and facility-review hashes, and OSM source/licence metadata rather than
-discarding those fields at decode. `ShutoPlannedRouteRuntimeCompiler` validates
-the selected facilities, graph edges, occurrence order, geometry, distance,
-and snapshot, then compiles the route-aware matcher corridor, DecisionZones,
-reviewed guidance, and graph-derived recovery candidates. Recovery derivation
-runs independently for each alternative outgoing edge and binds the candidate
-to both the RoutePlan divergence occurrence and the observed directed edge;
-runtime selection refuses a candidate authored for a different branch. Because
-the graph is a planning candidate, compiler output marks those paths unreleased.
-The foreground product release builder may explicitly promote one exact
-in-domain candidate into the release-bound runtime policy, and only one whose
-every junction decision after the wrong turn is a released movement binding
-and which never leaves the expressway by an exit ramp; all other deviations
-become unavailable/route-interrupted instead of executing an unreviewed
-movement. The compiler also emits a deterministic
-`ShutoRouteLiveReleaseCoverage` report for every graph decision and recovery
-branch. Known JCT decisions are counted separately from non-JCT graph
-divergences such as directional exit splits, so missing JCT guidance is not
-conflated with missing surface re-entry recovery. The report classifies missing
-release work by intent: a wrong expressway branch, an early surface exit, a missed
-selected exit, or a branch whose first mainline is unavailable. For the bundled
-C1 inner route (Shibakoen to Shiodome, one lap) this yields six expressway
-branches, eight surface exits, and one missed exit; four of those branches —
-two expressway branches, one surface exit, and the missed exit — have graph
-rejoin candidates, while none of those candidates is released. The report grants no authority. Every result
-carries a deterministic `ShutoRuntimeAssetIdentity`: the
-network-artifact SHA-256 covers
-the complete canonical decoded database, while the route-runtime SHA-256 binds
-the exact `RoutePlan` and all route-local runtime inputs to that artifact hash.
-It is explicitly not the joint authority-bearing `KaidoProductRelease`. This is
-an integrity and restoration boundary, not a promotion of OSM/provider surface
-geometry, unreviewed movements, or the candidate graph to released-road, lane,
-realtime, or field authority.
-
-`inspect-network-live-coverage` builds the snapshot-wide authoring worklist
-without enumerating every possible entry/exit RoutePlan. For the 2026-08-04
-snapshot it identifies 29 JCTs with choices between available expressway
-mainlines, 82 incoming approaches, and 165 candidate incoming/outgoing movement
-pairs. 163 of those movements have a source-bound released definition; the
-two 本牧JCT movements from the Bayshore westbound approach — staying on the
-Bayshore, and onto the start of K3 that the 2026-10-12 topology review
-restored — are not yet reviewed. The opt-in exhaustive admission audit pins
-these two as the only decisions that refuse Start. The 浅田 上り exit ramp,
-which OSM tags ref=K1 and which leaves K1 at node 4360978732, a node listed
-under 生麦JCT, is a reviewed surface exit branch rather than a movement. The former KK
-Line branch at Kyobashi is bound to the retained
-East Ginza surface exit under the operator's 2025-04-05 closure notice, so it is
-not inventoried as an available expressway movement. Terminal exits and
-connections leading only to the closed Yaesu Route remain recovery/egress
-divergences, not JCT-guidance work. Graph
-adjacency is inventory only: it does not assert that every pair is lawful.
-Route-local coverage counts a fork as JCT guidance only when its graph node is
-bound to an official JCT complex, or when a source-bound released definition
-explicitly covers a following fork in that complex. A same-route parallel
-mainline split with neither identity stays a non-JCT graph divergence and never
-forces the product to invent spoken guidance. The explicit-definition exception
-keeps multi-node complexes such as Edobashi from losing a second reviewed prompt.
-The snapshot also carries the official direction vocabulary for every route,
-derived from the directional IC catalog. Released JCT definitions bind one of
-those official values to exact incoming and outgoing directed-edge IDs plus the
-operator detail hash; OSM relation member roles are not treated as direction
-authority because most routes do not publish them consistently.
-
-Debug builds expose labeled replay using the deterministic 15 m/s
-trace with at most 30 meters between samples and an explicit 20x wall-clock
-multiplier; a Release build has no replay entry. `WholeShutoPlanningLocationController` owns a when-in-use foreground
-Core Location lifecycle only for the planning origin. It stops updating once a
-fix is within 100 m, or 12 seconds after it starts, and restarts on foreground
-return or an explicit current-location request. An admitted live drive
-starts its separate When In Use session in the foreground and keeps it active
-through screen lock and temporary app switching. It
-cannot create a live navigation session from the candidate graph alone. The
-live enrollment seam accepts only one `KaidoLiveJourneyAdmission` whose complete
-selected `RoutePlan` equals one foreground-authorized `KaidoProductRelease`.
-MapKit surface legs remain bounded presentation inputs around its expressway-only
-`JourneyPlan`. It then
-constructs `KaidoProductNavigationRuntime`, `ShutoLiveDriveSession`, both
-boundary adapters, and the observation adapter before attaching the shared
-serial navigation location controller. Device fixes reject invalid, stale,
-future-dated, independently ambiguous, and distributed-build simulated input.
-Between the entry and exit boundaries the session admits a fix — raw HIGH, or
-MEDIUM when every candidate is a nearby ordered occurrence of the active
-RoutePlan — only while no reachable off-plan road lies within twice the
-fix's accuracy allowance of the matched edge. A reachable road is a branch
-leaving the plan at or after the last occurrence where the car was matched
-clear of every such branch; a ramp merging into the plan or a stacked road
-the car never left the plan for is geometry, not a place it can be.
-The matcher weighs only the passes of a repeated road the car can be on: from
-twelve occurrences behind admitted progress to the farthest occurrence it can
-have reached since, under the session's 40 m/s-plus-100 m reach rule. A road
-whose every pass lies outside that window is matched as an off-plan road. It
-competes, and counts as a road the car can drive onto, only where the car can
-leave the plan for it within 3 km of an occurrence in the window — the lap a
-loop already drove after a missed exit, or the road a passed-by PA stop leaves
-for the next lap — never a road beside the plan that only another lap leads
-to, and the next stretch of it is no rival to it. Matched off the plan, such
-a road is still that later pass: joining the plan there from it costs the
-matcher the same skip from where the car was last on the plan as a jump
-along the plan would, so a later pass beside the car — the Ohashi spiral
-above the C2 approach — does not become the car's place once the window
-grows to include it. From the occurrence the
-plan leaves at its final exit, the road it leaves there — on a loop, the lap
-it began on — runs beside the exit ramp: it holds back only the final
-occurrence, so the progress of that occurrence and of the ramp is admitted
-while completion still waits for the car to be clear of that road, which
-stays one the car can drive onto until then. The route end weighs only roads
-the plan leads to from twelve occurrences behind admitted progress on: the
-other carriageway of a radial the drive came in on, and its exit at the same
-interchange, are roads the car can no longer be on, so neither shortens the
-exit's coverage nor stands between a fix and the planned exit. Once the
-matcher has placed the car on an off-plan road it could have left the plan
-for, that road keeps competing with any match on the plan it does not lead to
-within the 40 m/s-plus-100 m reach since that placement, for up to 30 s and
-while a road it leads to stays near the fix: a match beside a branch the car
-took is a jump between roads, not the car rejoining the plan.
-`NavigationSessionUpdate.admittedConfidence` carries that decision, and
-presentation reads it, never the raw matcher value. The seam cannot mint
-`EntryTransitionAdmissionContext`,
-`SurfaceEgressAdmissionContext`, or an `isReleased` surface option from an asset
-hash or a MapKit response. Two consecutive accepted off-route observations may
-replace only the active MapKit surface leg from the current coordinate; a
-15-second cooldown prevents request churn, and the exact Shuto plan is never
-recomputed. No reroute is requested while the entry adapter's matcher places
-the access fix on a corridor road: the car has left the ordinary-road leg
-for the expressway. Every access fix also goes to the release-bound entry
-admission, whose route-head test decides entry wherever the provider's leg
-happens to end; within 60 m of that end the drive shows the entrance
-transition, and two consecutive fixes off every corridor road beyond 80 m of
-it return the drive to the access leg. Presentation waits for that same second observation: one fix off
-the line leaves the position available and the current step on screen, because
-a single sideways fix beside a tower is a mismeasurement, not a lost route.
-Once the second observation confirms it, presentation reports that the drive is
-waiting to join the route; it does not relabel a valid fix as weak
-positioning. On the surface legs horizontal accuracy only widens the
-on-route corridor and never marks weak positioning, and a rejected ramp
-admission inside the approach zone leaves the surface position available. The
-spoken position-lost notice belongs to a stale fix alone, at most once per
-60 seconds, so a flapping signal stays silent. Planning location and replay
-never run in the background; only the explicitly user-started live session does. No current path
-supplies tunnel
-dead-reckoning authority. The live adapter drives the actor's tunnel entry/exit
-and multi-observation reacquisition state. Near a tagged tunnel or covered
-edge, the App may derive a bounded presentation estimate from the last HIGH
-route projection. The tunnel behavior section defines the permitted inputs,
-expiry, and limits. This estimate never mutates `NavigationSession`, occurrence
-identity, guidance emission, exit handoff, or completion.
-
-`ShutoJunctionGuidanceCompiler` compiles against the released catalog
-(`ShutoJunctionMovementCatalog.released`) of 165 snapshot- and
-source-hash-bound movement definitions. They bind 163 of the 165 inventoried
-available mainline movements — all but the two 本牧JCT movements above — and
-admit an exact plan only when its entire decision sequence is covered.
-Admission still requires
-the exact adjacent edges, shared JCT node, route direction, occurrence order,
-and operator-detail hash. The App may render and speak only the reviewed branch
-or continuation, Japanese sign target, and route shields. Lane indices remain
-`NOT_RELEASED`; insufficient approach-specific evidence keeps the other
-transitions silent.
-
-The default shell persists interface and guidance-voice languages separately,
-preserves Japanese physical sign text and route shields, and exposes geographic
-and whole-route track-map presentations. OSM attribution is a compact
-corner credit on every map that draws the network and never grants
-navigation authority. The previous C2 and K7
-artifacts remain deterministic regression fixtures, not product coverage limits
-or active delivery tracks.
-
-Open boundaries remain explicit: no passenger-safe field, tunnel, acoustic,
-physical background-continuity, or CarPlay qualification exists; there is no
-CarPlay scene; dynamic passage and traffic remain unconfirmed without a current
-provider; and lane guidance remains unreleased. Foreground-started live navigation uses
-one validated on-device joint `KaidoProductRelease`; field reliability remains
-an external evidence boundary that an asset-integrity hash cannot synthesize.
-Valhalla remains the leading
-shared surface-routing/offline-oracle candidate behind a bounded adapter, while
-the pure-Swift route-aware matcher owns live RoutePlan matching.
-
-**Checked:** 2026-08-16
+Kaido owns the ordered Shuto route, its release and its navigation session.
+Apple frameworks supply the interface, observations and bounded services.
+See [current capabilities](../product/current-capabilities.md) for the app
+experience and [accuracy limits](../product/accuracy-boundary.md) for what
+has been verified.
 
 ## Decision summary
 
-Use a hybrid architecture:
-
-1. Build the iPhone client in Swift.
-2. Use SwiftUI for parked iPhone workflows and a UIKit/CarPlay scene adapter for
-   the in-car surface.
-3. Keep the route-first domain, strict route compiler, journey state machine,
-   recovery, guidance, and route-aware matcher in platform-light Swift modules.
-4. Keep MapKit as a bounded surface-access, egress, and geographic-presentation
-   adapter, not as the default path-identity source and never as Shuto authority.
-5. Maintain replaceable provider adapters and compare MapKit with Valhalla,
-   OSRM, and GraphHopper on the same entrance fixtures.
-6. Keep Valhalla Meili as the first open-source offline map-matching oracle and
-   use the small route-aware Swift online Viterbi prototype as the live matcher
-   direction. Feed it through the implemented Core Location boundary, pending
-   device profiling and field calibration.
-7. Do not make a commercial full-stack navigation SDK or a generic shortest-path
-   engine the source of truth for route occurrences, junction movements, recovery,
-   signs, toll boundaries, or egress.
-8. Use Valhalla as the first shared open-source implementation candidate for
-   bounded surface routing and the external HMM oracle, while retaining OSRM and
-   GraphHopper as independent executable baselines.
-9. Let the product accept a current position or arbitrary resolvable address at
-   both ends. Kaido ranks compatible directional entrances and exits and owns
-   the Shuto graph search. At route choice, the provider may calculate the two
-   ordinary-road legs for every exact Kaido candidate. A complete result set
-   may replace surface-distance proxies with provider ETA for ranking and may
-   supply comparable full-journey preview metrics. A partial result set retains
-   deterministic Kaido ordering and Shuto-only metrics. The provider cannot
-   replace a route or change its ordered movements.
-10. Generate the distributable Shuto graph from pinned route relations plus
-    only connected motorway links. Join current operator route, IC-direction,
-    JCT, and PA facts without copying operator maps or images.
-11. Keep unavailable facilities in the catalog for honest display, but exclude
-    them from route search. The long-term-closed Yaesu Route is the first
-    concrete case.
-12. Keep recommendation and customization in the same route-choice stage.
-    Whole-network customization may pin an exact direction-valid entrance,
-    direction-valid exit, and route-cost style, but only the graph planner may
-    emit the resulting ordered `RoutePlan`. Draft UI state has no route
-    authority.
-13. Separate route selection from drive start with one parked journey
-    review. The review is ready only when the latest exact `RoutePlan` and both
-    bounded surface legs are present. A missing access or egress result fails
-    closed with retry; it never skips directly to entry, exit, or a shorter
-    synthetic journey. The review offers exactly one way to drive in a shipped
-    build: deterministic playback and every launch-argument preview host
-    compile under `#if DEBUG`, so a Release binary reaches the driving surface
-    only through Core Location.
-
-This is not a plan to recreate nationwide navigation. Kaido owns the small,
-safety-relevant whole-Shuto snapshot and delegates bounded ordinary-road access
-and egress to a provider.
-
-## Why one navigation SDK is insufficient
-
-MapKit returns an Apple-server route between a source and destination, including
-geometry and steps. Its documented request model does not expose a custom road
-graph or an ordered list of junction movements and repeated edge occurrences.
-It is therefore suitable for a candidate surface leg, but not for compiling the
-saved Kaido route.
-
-A private B1 probe now gives this limitation a concrete gate: MapKit produced a
-nominally successful ordinary-road candidate along Route 20, but the geometry
-was vertically coincident with Route 4. The directed inspector could retain both
-a continuous surface interpretation and a continuous expressway interpretation.
-Provider avoid-highway metadata and maneuver text did not supply independent
-path identity, so the candidate correctly failed closed. MapKit remains useful
-for presentation and for candidates that bind unambiguously; it is `RETEST`, not
-the sole surface-routing authority for the supported entrance set.
-
-Valhalla, OSRM, and GraphHopper expose more graph and map-matching capability,
-but their normal route services still solve a weighted path problem. Kaido must
-preserve explicit roads, movements, and repetitions even when they are not the
-shortest or fastest path. A generic provider may support that process, but cannot
-own its semantics.
-
-The Valhalla comparison preserves the path selected by Valhalla itself. Its
-route shape is passed to `trace_attributes` with `shape_match=edge_walk` to
-recover ordered edge attributes, OSM way IDs, beginning OSM nodes, and digitized
-direction. Rematching a MapKit polyline with another engine would only create a
-second inference and must not be treated as proof of MapKit's chosen road level.
-
-The provider-neutral contract now accepts optional `selected_path_evidence`
-only after a provider's complete path has been translated to exact Kaido
-directed edge IDs and bound to the same network snapshot. The Swift inspector
-then requires the evidence's provider dataset ID to match graph provenance and
-checks path continuity, geometry, terminal anchor, expressway edges, and toll
-domains. MapKit leaves the field absent.
-
-The Swift `OSMSelectedPathTranslator` implements the exact translation. A
-private shared-snapshot Valhalla 3.8.2 build and Kaido graph were produced from
-one pinned Kanto source with the same explicit dataset ID. A later rebuild uses
-the complete, same-day Japan PBF for administrative polygons while retaining the
-bounded Kanto road input. Valhalla reports `has_admins=true`,
-`has_timezones=true`, Tokyo as country `JP` / state `13`, and
-`drive_on_right=false`. The three Shinjuku origins each passed three repeated
-hard-gate runs after this rebuild: the translated paths contain one, eight, and
-84 Kaido edges for same-side, cross-direction, and nearest-incompatible origins.
-This proves the bounded path-identity and Japanese admin context contracts,
-including the stacked Route 20/Route 4 case. It does not release the entrance or
-approve production operations.
-
-`SurfaceRoutingBuildManifest` records the engine image digest, provider dataset
-ID, source and artifact checksums, admin/time-zone capabilities, the selected
-path identity protocol, and checksummed admin observations. Structural validation binds
-the manifest to Kaido graph provenance. The stricter release profile additionally
-requires every mandatory source/artifact role, a Tokyo left-driving observation,
-and zero release blockers. The private build intentionally remains `LAB_ONLY` because its
-road coverage is bounded and operational, distribution, sign, lane, and field
-review are incomplete.
-
-`ValhallaSurfaceRouteProvider` and `URLSessionValhallaHTTPTransport` now implement
-the bounded HTTP flow: POST one `/route`, pass that exact encoded shape to
-`/trace_attributes` with `shape_match=edge_walk`, normalize the response, enforce
-the manifest dataset ID, translate to Kaido edges, and only then return a generic
-surface candidate. Deterministic tests use a transport stub; no live provider is
-called from CI. The public probe CLI also requires an explicit
-`--allow-live-valhalla` acknowledgement, validates the manifest, derives the
-terminal OSM node from the reviewed approach edge, and uses bounded timeout and
-response-size policies. A supervised private local 3x3 window passed through
-this exact URLSession boundary; long-running service operations remain open.
-
-The provider route request also binds the destination to the fixture's reviewed
-heading and heading tolerance and sets destination `node_snap_tolerance=0`.
-Without those fields, the expanded five-entrance corpus showed two fail-closed
-errors: a stacked destination could terminate on the edge before the reviewed
-approach, and a short final fractional edge could disappear into Valhalla's
-default node snap. The constrained request restored one exact selected path
-without weakening any inspector gate.
-
-The independent OSRM baseline uses a deliberately weaker but still exact
-identity contract. The adapter requests `annotations=nodes`, a full GeoJSON
-shape, steps, one route, and the reviewed destination bearing. Its build must set
-`osrm-extract --data_version` to the manifest/graph dataset ID; a missing or
-different response `data_version` fails closed. `OSMNodePathTranslator` maps
-every consecutive OSM node pair to exactly one Kaido directed edge and rejects
-parallel-pair ambiguity rather than guessing an OSM way. The inspector then
-binds the returned geometry to that complete edge sequence and applies the same
-terminal, early-expressway, and toll gates.
-
-The pinned car profile does not accept the combined `motorway,toll` exclusion
-used by the default surface preference. The bounded adapter prioritizes
-`exclude=motorway` when both preferences are requested, then treats every
-expressway edge and forbidden toll domain as a Kaido graph hard gate. Provider
-avoidance remains a search hint; it is not the safety decision.
-
-OSRM's default car profile is right-driving unless a way tag, profile setting,
-or location-dependent property overrides it. The private LAB_ONLY build first
-failed this gate, then used the official `--location-dependent-data` mechanism
-and returned `driving_side=left` for every diagnostic step. All nine Shinjuku
-runs passed through `OSRMSurfaceRouteProvider`, `URLSessionOSRMHTTPTransport`,
-and the public probe CLI with one path variant and no unmatched, ambiguous, or
-disconnected selected edges. The synthetic bounded driving-side polygon proves
-the mechanism only; a release boundary source, broader coverage, operations,
-distribution review, and field evidence remain blockers.
-
-The independent GraphHopper 11.0 baseline uses a different exact identity
-protocol rather than pretending it retains a complete OSM node path. The build
-disables route-point simplification at import and request time and exposes
-directional `edge_key`, `osm_way_id`, and `country` path details. Every detail
-array must exactly partition all route point-pairs. `OSMWayPointPathTranslator`
-then requires the complete path to resolve to exactly one same-way, continuous
-Kaido directed-edge sequence from the same dataset. Short rounded point pairs
-may have more than one local candidate only when whole-path continuity collapses
-them to the same unique sequence. Provider edge keys are provider-local and
-never become Kaido IDs. Missing points, gaps, unresolved parallel ambiguity,
-changed way identity, disconnected edges, and repeated edges fail closed.
-
-`GraphHopperSurfaceRouteProvider` verifies `/info` before every `/route`: engine
-version, profile, required encoded values, and a non-epoch road timestamp must
-match the checksummed manifest. Its URLSession transport exposes only these two
-GET endpoints with the same 15-second and 8 MiB limits as the other self-hosted
-adapters. A private Shinjuku 3x3 run passed all six gates with 1, 8, and 44
-translated Kaido edges and no unmatched, ambiguous, or disconnected result.
-GraphHopper 11.0's navigation response conversion hard-codes a right-driving
-field, so its prose remains diagnostic; Kaido retains Japanese driving-side and
-Japanese, Chinese, and English `GuidanceFrame` ownership.
-
-A shared-snapshot expansion then bound five directional entrances and three
-origin classes per entrance. Every final GraphHopper, OSRM, and Valhalla window
-passed 45/45 requests, or 135/135 total. GraphHopper and OSRM chose almost the
-same distances; Valhalla chose longer legal surface paths for several difficult
-origins. The result selects an architecture, not a universal shortest-path
-winner: Valhalla leads because it covers both routing and HMM comparison, while
-Swift hard gates and occurrence semantics remain authoritative and the other
-two engines remain executable controls.
-
-Valhalla route narration is provider prose, not product guidance. The adapter
-requests only an explicitly supported Japanese or English locale and currently
-returns the primary route candidate. Chinese guidance, actual Japanese sign
-text, route shields, transliteration, lane semantics, and all three product
-locales remain structured `GuidanceFrame` data owned and versioned by Kaido.
+- The graph planner converts direction-valid choices into an immutable plan.
+  Keep closed facilities visible but exclude them from search. Preserve
+  repeated movements and separate driven distance from tariff distance.
+- Rank routes deterministically. Only a complete set of provider estimates
+  for the required surface legs can replace distance proxies with ETA.
+  Partial results retain Kaido order and Shuto-only metrics.
+- Parked review binds the current plan and every required surface leg.
+  Exit-only and PA endings require no onward route. A missing required leg
+  blocks start. Release builds exclude replay and preview launch arguments.
+- Keep the live matcher and guidance policy in Swift. Use Valhalla as the
+  leading external comparison and OSRM and GraphHopper as independent
+  controls. See the [engine comparison](../testing/navigation-engine-bakeoff.md).
 
 ## System boundary
 
@@ -477,6 +71,8 @@ when measurements or independent release needs justify it.
 | `KaidoPresentation` | phone and CarPlay presentation snapshots and localized formatting | graph search implementation |
 | app targets | iPhone scene, CarPlay scene, dependency composition | duplicated domain rules |
 | test support | portable E2E adapter, replay clock, provider probes, benchmark reporting | live services in deterministic suites |
+
+### Session and route changes
 
 Use Swift value types at module boundaries. The implemented `NavigationSession`
 actor serializes the route-bound matcher, conservative matcher-to-location
@@ -636,6 +232,8 @@ session that is no longer live is not persisted. Location starts only from an
 active scene, so a Siri resume that runs before the app is in front reports the
 drive still paused instead of reporting a drive nothing is feeding.
 
+### Guidance and presentation
+
 The pure Swift guidance and presentation path now implements this boundary.
 `GuidanceFramePlanner` consumes a `NavigationSnapshot`, RoutePlan-bound released
 definitions, and one fresh resolved occurrence/distance observation. It never
@@ -776,51 +374,9 @@ voice asset; when a device has only default quality, the preview says so rather
 than claiming neural or enhanced synthesis, and exposes the device Spoken
 Content installation path after real voice resolution.
 
-`GuidanceAudioRelease` is an optional higher-quality offline output layer, not a
-second guidance authority. Its manifest is bound to one exact product release,
-navigation release, network snapshot, and RoutePlan. It must contain exactly one
-record for every released guidance anchor occurrence and each supported speech
-locale. Each record preserves the exact reviewed spoken string and hashes both
-that string and one flat mono PCM16 WAV resource. Sample rate, duration, byte
-count, non-silence, generation or recording provenance, model revision, voice
-identifier, licence identifier, source URL, and generation/review chronology
-are validated before the pack can be admitted. Schema 1.2 additionally embeds a
-reviewer ID, review timestamp, and passed pronunciation, intelligibility, and
-audio-quality decisions for the exact WAV hash in every asset record. One
-missing, extra, duplicate, corrupt, pending, rejected, future-reviewed, or
-identity-drifted record rejects the whole pack.
-
-`ReleasedGuidanceAudioOutput` performs only exact
-`RoutePlan + prompt + anchor + anchor occurrence + locale + spoken text`
-resolution. A match is played by `AVAudioPlayerGuidancePlayback` through the
-same temporary `voicePrompt` audio-session policy. A miss or playback-start
-failure falls back to `AVSpeechGuidanceOutput`; a failure after recorded audio
-has started is terminal and cannot replay the consumed prompt in another voice.
-The product-release catalog must explicitly declare and SHA-256-pin an audio
-manifest before the runtime composes this output. A product may declare multiple
-independently complete packs. Each choice has one stable selection ID, localized
-display names, an exact audio release ID, and a manifest hash; duplicate or
-partial choices reject catalog construction. The parked user explicitly selects
-the installed device voice or one declared pack. That preference is scoped to
-the product release and frozen when its navigation runtime is created. A stale
-choice clears to the device voice instead of selecting another pack. No audio
-release is present in the current preview catalog. Locally generated auditions
-are selection evidence only and cannot enter navigation unless they are
-reviewed, complete, declared, and packaged through this release gate.
-
-`GuidanceAudioRecordingWorklistCodec` derives the complete immutable recording
-surface directly from one validated product release. It carries exact
-occurrence/text identity and deterministic filenames but no model choice or
-release authority. `GuidanceAudioReviewChecklistCodec` prepares one deterministic
-checklist bound to the exact worklist and local WAV hashes with every decision
-`PENDING`; it never contains audio bytes. `GuidanceAudioReleaseAuthor` combines
-that human-completed checklist with exactly one reviewed provenance profile per
-supported locale and local PCM16 WAV files, recalculates hashes and metadata,
-then re-runs the complete release gate. Synthetic product and audio evidence
-scopes must agree; a released-road product requires `RELEASED_ASSET`. The
-`kaido-release` CLI exposes worklist export, review preparation, manifest build,
-and independent manifest/resource validation without permitting manual prompt
-identity or text substitution.
+Optional offline audio must match the released prompt, language and
+recording identity. Follow the [audio contract](../contributing/guidance-audio-authoring.md)
+for worklists, recording and verification.
 
 The parked pre-drive sound check is a separate Apple-adapter boundary.
 `GuidanceVoiceSetupModel` may select Japanese, Simplified Chinese, or English,
@@ -988,22 +544,7 @@ navigation, `AVSpeechGuidanceOutput` resolves only an eligible explicit voice
 preference or the system locale default; complete installed-voice enumeration
 belongs to the parked settings surface and cannot block the first live prompt.
 
-`run_ios_device_qualification.py` makes the first of those gates repeatable. It
-accepts only one exact online physical iPhone, binds the complete App scheme to
-a clean source commit, requires a zero-failure/zero-skip physical `.xcresult`,
-and requires the named default whole-Shuto location lifecycle
-`testWholeShutoForegroundLocationStartsAndStopsThroughCoreLocation()`
-permission/live-start/App-switch UI test to pass exactly once. The test starts
-the exact released live journey, verifies that planning location hands off to
-the release-bound controller, presses Home, returns to the App, and requires
-the same journey to remain active without a resume-required state. It hashes the result tree,
-summary, test tree, and build log into a receipt without device ID, device name,
-coordinates, raw traces, audio, or paths. The receipt grants only an exact
-foreground-started App-switch lifecycle smoke; it deliberately keeps lock-screen
-location delivery, spoken-audio continuity, field reliability,
-location accuracy,
-acoustic, pronunciation, road, and CarPlay authority
-false.
+### Runtime ordering and restoration
 
 `NavigationSession` now owns the executable runtime ordering of these pieces.
 One matcher observation produces one atomic update containing matcher diagnostics,
@@ -1118,6 +659,8 @@ active. The bundled synthetic release cannot construct that manager. Physical
 background continuity and production process/device evidence remain Apple
 boundaries.
 
+### Release admission
+
 `NavigationReleaseBundle` is the platform-light pre-runtime eligibility gate.
 It keeps an active `NetworkSnapshot`, compiled `RoutePlan`, reviewed editor
 catalog, `ReleasedNavigationRuntimePolicy`, `RouteMatcherCorridor`, DecisionZone
@@ -1179,37 +722,6 @@ destination, or ambiguous graph binding fails closed. OSRM, GraphHopper, and
 Valhalla implement the same bounded role. Provider alternatives and prose
 remain non-authoritative.
 
-The iPhone C2 demonstration exercises this product composition without
-promoting it to release authority. It resolves the origin and destination with
-MapKit, requests ordinary-road candidates around the selected Tomigaya outer
-entrance and Hatsudai-minami outer exit, and renders the fixed audited C2 + B
-occurrence sequence between those legs. Its normal map is no longer a relabeled
-topology: it renders the bounded ODbL
-`c2-b-20260729-geographic-route.json` database on MapKit, with pinned C2-outer,
-Kasai connector, B-west, Oi connector, and final C2-outer node/way lineage plus
-visible OSM attribution. The alternate overview remains Kaido-generated
-topology with directional IC/JCT/PA semantics. Planning and driving are separate:
-successful provider resolution enters a parked review that exposes both
-ordinary-road legs and the immutable expressway choices, and only a second
-explicit action starts playback. The driving lifecycle includes separate entry
-and exit transitions, Kasai and Oi junction insets, an estimated-position tunnel
-state, an App-inactive pause that requires explicit resume, and confirmed
-termination. It is intentionally labeled `SIMULATION`; without a released C2
-graph, provider identity, `JourneyPlan`, matcher corridor, and field evidence,
-it cannot create a `KaidoProductNavigationRuntime`.
-
-The C2 demonstration has a separate schema-1.0 app-private simulation
-checkpoint. It stores the resolved endpoints, accepted surface candidates,
-phase, step index, and ordered expressway occurrence progress in Application
-Support and binds them to the exact bundled geographic-route database ID.
-Relaunch restoration always enters a paused state and requires an explicit
-resume; completion and confirmed ending remove the file. Decode failure,
-database drift, invalid route boundaries, and explicit highway/toll candidates
-fail restoration and remain visible as a recoverable UI warning. This
-checkpoint may contain the user's local endpoint coordinates, is never bundled,
-tracked, exported, or treated as matcher evidence, and cannot create released
-navigation authority.
-
 The completed return `JourneyPlan` fixes one exact egress option, and runtime
 configuration filters Finish behavior to that option instead of asking
 `EgressPlanner` to choose another released exit. `FINISH_DRIVE` activates the
@@ -1257,63 +769,12 @@ validation never substitutes for that private replay. These types are
 profiling infrastructure, not App enrollment, field evidence, confidence
 qualification, or release approval.
 
-`NavigationReleaseArtifact` schema 6.0 is the Codable distribution envelope for
-those runtime inputs. It adds a stable release identity, release time,
-editor-catalog identity, a complete locale-exact editor presentation catalog,
-and a source registry with HTTPS locations, pinned SHA-256 values, checked
-dates, licences, and explicit asset roles. Exactly one `RELEASED` evidence
-record must cover the editor catalog, editor presentation, runtime policy,
-matcher corridor, every DecisionZone, every guidance prompt, and every junction
-view, plus the optional surface-access and surface-egress definitions when
-present. Unresolved
-or unused sources, missing or orphaned evidence, duplicate asset identities,
-role mismatch, junction-view provenance drift, and evidence checked after the
-release date fail closed.
-`NavigationReleaseArtifactCodec` validates on encode and decode, and the
-resulting `NavigationRelease` always contains a freshly validated
-`NavigationReleaseBundle`; decoding never bypasses runtime identity checks.
-`NavigationReleaseDraft` separately carries the immutable reviewed runtime
-assets, while `NavigationReleaseAuthoringConfiguration` carries explicit release
-identity and provenance. `NavigationReleaseAuthor` derives the current artifact
-schema, retains both inputs unchanged, and must construct a valid
-`NavigationRelease` before the CLI may create an output. It exposes no synthetic
-or evidence-promotion switch. KR-D25 proves authoring, version, and provenance
-boundaries with synthetic values only.
+### Distribution
 
-`RouteAtlasRelease` is the separate renderer-neutral map-integrity gate. Its
-`RouteAtlasTopologySlice` is the separately released, dated graph truth for
-exactly the network coverage that may be visible. `RouteAtlasDefinition`
-contains normalized
-north-up layout nodes and paths, but every layout node and topology edge must be
-covered exactly once, every path endpoint must agree with the bound topology
-nodes, and every rendered successor set must be an exact translation of the
-reviewed graph, with one unique route-entity identity per topology edge.
-Geometry contact never creates a connection. The definition contains no
-independently authored display labels; future route shields and names must
-resolve from separately released metadata bound to the same snapshot.
-Every topology and layout evidence ID must resolve through a decoded
-`RouteAtlasSourceRegistry` record with an explicit topology/layout role,
-authority, HTTPS source, content SHA-256, checked date, and licence identifier. Unresolved,
-duplicate, invalid, or role-mismatched source records fail closed. The complete
-network snapshot, RoutePlan, source registry, topology slice, and definition are
-Codable as a versioned `RouteAtlasReleaseArtifact`; decoding never bypasses the
-same release validator. `RouteAtlasReleaseDraft` carries the exact reviewed
-snapshot, RoutePlan, topology, layout, and occurrence bindings without
-evidence. `RouteAtlasReleaseAuthoringConfiguration` separately carries the
-source registry plus topology and layout release evidence.
-`RouteAtlasReleaseAuthor` derives the current artifact schema, retains those
-inputs unchanged, and must construct a valid `RouteAtlasRelease` before the CLI
-may create a new non-overwriting output. It exposes no synthetic or
-evidence-promotion switch.
-Every RoutePlan occurrence has its own binding in exact RoutePlan order, while
-repeated occurrences may intentionally reference the same schematic segment.
-Snapshot drift, missing or extra coverage, an invented connection, incomplete
-occurrence binding, or anything short of released dated topology and layout
-evidence fails closed. KR-D19 executes an invented-connection rejection with
-synthetic data, while KR-D28 executes the authoring/schema boundary. This gate
-proves internal
-consistency only; the repository still has no released real Shuto topology slice
-or reviewed production atlas layout.
+The [navigation artifact](../contributing/navigation-release-authoring.md)
+binds runtime inputs to dated, licensed evidence. The [atlas](../contributing/route-atlas-release-authoring.md)
+binds topology, layout and attribution. Validate both before accepting the
+[joint product](../contributing/product-release-authoring.md).
 
 `KaidoProductReleaseArtifact` schema 6.0 is the outer distribution envelope a
 product build must consume. It embeds the complete navigation and Route Atlas
@@ -1343,18 +804,6 @@ validated `RELEASED_ROAD + FOREGROUND_WHEN_IN_USE` release can construct
 initializers are package-only, so application adapters can compare and consume
 the authority but cannot invent it.
 
-`KaidoProductReleaseAuthor` is the production assembly path into that outer
-envelope. It receives the two complete artifact values and explicit versioned
-release metadata, validates each nested gate independently, retains both inputs
-unchanged, fixes runtime use to `RELEASED_ROAD + FOREGROUND_WHEN_IN_USE`, and
-then re-runs the complete joint validator. Configuration cannot opt into a
-synthetic scope or disable live input, so an unchanged preview artifact fails
-the production command. `kaido-release build-product` encodes only the validated
-result, creates a new file atomically, and refuses overwrite. Passing assembly
-does not establish that a licence or evidence label is true and does not replace
-independent provenance review, the App-catalog digest/role gate, or
-physical-device qualification.
-
 The iPhone distribution boundary adds `BundledProductReleaseCatalog` in front of
 the product codec. Its compile-time descriptors pin a safe bundle resource name,
 extension, SHA-256, expected release ID, and an explicit demo or foreground
@@ -1364,175 +813,233 @@ cannot promote synthetic evidence. Duplicate resources, duplicate release IDs,
 missing or corrupt assets, and identity or role drift block catalog
 construction.
 
-`AppBundleReleaseStagingAuthor` is the package-time bridge into this boundary.
-It accepts only a production-decoded foreground product, optionally revalidates
-multiple independently complete exact-product guidance-audio releases, retains
-all artifact bytes,
-optionally pins public Ed25519 pre-drive evidence update trust roots and one
-exact credential-free HTTPS JSON endpoint, and derives the shared descriptor
-values and per-resource audit hashes.
-`kaido-release prepare-app-bundle` writes those resources plus a generated
-compile-time descriptor into a new atomic staging directory. It refuses
-synthetic products, partial audio input, unsafe names, duplicate selection IDs,
-release IDs, or resources,
-invalid or duplicate trust keys, an endpoint without trust, unsafe endpoint
-syntax, and existing output. Private signing keys are never staging inputs. A
-maintainer must still review and explicitly enroll the
-generated static symbol in the App manifest; no runtime scanning or automatic
-promotion is introduced.
+Follow [bundle staging](../contributing/app-bundle-staging.md) for packaging.
+C2 and K7 remain deterministic regression fixtures. Context-only map geometry
+cannot supply route identity, legal movements, current position or live status.
 
-The retained release-backed Debug/regression journey exposes only foreground
-releases. When any exist,
-`ReleasedProductRouteAuthoringModel` replaces the synthetic editor and lets the
-user select one catalog entry and submit each release-owned recipe choice.
-`ReleasedRouteEditorAdapter` retains occurrence identity, and compilation must
-equal that release's whole `RoutePlan`. Review becomes available after that
-exact compilation. The user may then select one canonical
-`ShutoVehicleClass` and one independent `ShutoPaymentMethod` for current toll
-information; the provider
-receives a `PreDriveReviewSession` bound to that exact RoutePlan, snapshot,
-class, and payment method. Its evidence envelope and every quote must match.
-Only matching information may be presented as current, but missing or expired
-information does not own route authority. A current known closure or planned
-conflict still blocks the explicit user-start action.
-The action constructs
-`ProductNavigationRuntimeModel` from the selected entry, reuses the codec-minted
-live-input authority, and enters the navigation stage without starting Core
-Location. A second explicit action starts foreground location only after actor
-activation and When In Use authorization. Runtime construction failure stays in
-pre-drive review; route invalidation or a newly admitted current closure
-terminates an active runtime. Ending navigation stops input and speech, removes
-the active checkpoint, and returns to review. Its retained catalog carries one
-foreground K7 release and one synthetic demo; neither is the default
-whole-Shuto delivery route. The foreground entry carries one dated, hash-bound K7
-pre-drive bundle with all ten canonical vehicle/payment profiles. It admits
-current-information presentation only within that bundle's exact validity
-window, becomes a stale-information warning after expiry, and never substitutes
-the demo or its synthetic review for the released route.
+## Network and live inputs
 
-`RouteAtlasContextBundle` is a separate, permanently non-authoritative layer for
-full-network geographic recognition. Its only accepted navigation role is
-`CONTEXT_ONLY`; it exposes source-derived display paths but no directed edge,
-successor, occurrence, junction movement, route selection, current-position, or
-realtime semantics. A separately decoded source record must resolve the exact
-source-reference ID, HTTPS locations, archive SHA-256, ISO dates, current-state
-usage scope, CC BY 4.0 identifier, attribution, and transformation disclosure.
-The context definition also fixes one north-up local equirectangular projection,
-normalized unit-square coordinates, exact selected-feature/path/vertex/route-name
-counts, unique source-feature/part identity, and finite in-bounds points.
-Promotion to navigation authority, source drift, missing attribution, projection
-drift, coverage drift, or geometry drift fails closed. KR-D20 executes the
-authority boundary with synthetic data.
+`ShutoNetworkDatabase` preserves graph bounds, explicit limitations, official
+catalog and facility-review hashes, and OSM source/licence metadata rather than
+discarding those fields at decode. `ShutoPlannedRouteRuntimeCompiler` validates
+the selected facilities, graph edges, occurrence order, geometry, distance,
+and snapshot, then compiles the route-aware matcher corridor, DecisionZones,
+reviewed guidance, and graph-derived recovery candidates. Recovery derivation
+runs independently for each alternative outgoing edge and binds the candidate
+to both the RoutePlan divergence occurrence and the observed directed edge;
+runtime selection refuses a candidate authored for a different branch. Because
+the graph is a planning candidate, compiler output marks those paths unreleased.
+The foreground product release builder may explicitly promote one exact
+in-domain candidate into the release-bound runtime policy, and only one whose
+every junction decision after the wrong turn is a released movement binding
+and which never leaves the expressway by an exit ramp; all other deviations
+become unavailable/route-interrupted instead of executing an unreviewed
+movement. The compiler also emits a deterministic
+`ShutoRouteLiveReleaseCoverage` report for every graph decision and recovery
+branch. Known JCT decisions are counted separately from non-JCT graph
+divergences such as directional exit splits, so missing JCT guidance is not
+conflated with missing surface re-entry recovery. The report classifies missing
+release work by intent: a wrong expressway branch, an early surface exit, a missed
+selected exit, or a branch whose first mainline is unavailable. For the bundled
+C1 inner route (Shibakoen to Shiodome, one lap) this yields six expressway
+branches, eight surface exits, and one missed exit; four of those branches —
+two expressway branches, one surface exit, and the missed exit — have graph
+rejoin candidates, while none of those candidates is released. The report grants no authority. Every result
+carries a deterministic `ShutoRuntimeAssetIdentity`: the
+network-artifact SHA-256 covers
+the complete canonical decoded database, while the route-runtime SHA-256 binds
+the exact `RoutePlan` and all route-local runtime inputs to that artifact hash.
+It is explicitly not the joint authority-bearing `KaidoProductRelease`. This is
+an integrity and restoration boundary, not a promotion of OSM/provider surface
+geometry, unreviewed movements, or the candidate graph to released-road, lane,
+realtime, or field authority.
 
-The first tracked context artifact is reconstructed directly from the checksummed
-MLIT National Land Numerical Information N06-2025 archive. It uses only
-current-state records (`N06_003 == 9999`), designated urban expressways
-(`N06_008 == 5`), and route names beginning with `首都高速` plus the separately
-operator-reconciled `高速横浜環状北西線`; all selected multiline parts and
-vertices are retained without simplification. The importer
-requires the source-declared JGD2011 `EPSG:6668` CRS before projection. The pinned
-archive produces 86 source features, 86 paths, 3,584 vertices, and 26 route
-names, with one provisional-use path retained and visibly distinguishable.
-Those 26 names are source metadata, not released display labels. Twenty-five
-operator route names match directly. Feature 1414 / record `EA02_373001` names
-its Yokohama Kohoku-to-Aoba geometry `高速横浜環状北西線`; one current,
-checksummed operator-page reconciliation maps that bounded feature to K7
-Yokohama Northwest for recognition only.
-Its source reference date is 2025-12-31. The operator's 2026-07-01 Navi Map is
-a later currentness review source, not copied presentation data and not proof of
-directed topology. `kaido-atlas validate` checks the decoded source/context
-bundle, while the Python builder verifies the raw ZIP checksum before producing
-the artifact. None of these checks releases a real Kaido topology slice.
+`inspect-network-live-coverage` builds the snapshot-wide authoring worklist
+without enumerating every possible entry/exit RoutePlan. For the 2026-08-04
+snapshot it identifies 29 JCTs with choices between available expressway
+mainlines, 82 incoming approaches, and 165 candidate incoming/outgoing movement
+pairs. 163 of those movements have a source-bound released definition; the
+two 本牧JCT movements from the Bayshore westbound approach — staying on the
+Bayshore, and onto the start of K3 that the 2026-10-12 topology review
+restored — are not yet reviewed. The opt-in exhaustive admission audit pins
+these two as the only decisions that refuse Start. The 浅田 上り exit ramp,
+which OSM tags ref=K1 and which leaves K1 at node 4360978732, a node listed
+under 生麦JCT, is a reviewed surface exit branch rather than a movement. The former KK
+Line branch at Kyobashi is bound to the retained
+East Ginza surface exit under the operator's 2025-04-05 closure notice, so it is
+not inventoried as an available expressway movement. Terminal exits and
+connections leading only to the closed Yaesu Route remain recovery/egress
+divergences, not JCT-guidance work. Graph
+adjacency is inventory only: it does not assert that every pair is lawful.
+Route-local coverage counts a fork as JCT guidance only when its graph node is
+bound to an official JCT complex, or when a source-bound released definition
+explicitly covers a following fork in that complex. A same-route parallel
+mainline split with neither identity stays a non-JCT graph divergence and never
+forces the product to invent spoken guidance. The explicit-definition exception
+keeps multi-node complexes such as Edobashi from losing a second reviewed prompt.
+The snapshot also carries the official direction vocabulary for every route,
+derived from the directional IC catalog. Released JCT definitions bind one of
+those official values to exact incoming and outgoing directed-edge IDs plus the
+operator detail hash; OSM relation member roles are not treated as direction
+authority because most routes do not publish them consistently.
 
-The first real-source directed candidate covers K7 Northwest up from the exact
-Yokohama Aoba entrance identity to the Yokohama Kohoku exit identity. It reverses
-the source-order MLIT feature 1414 geometry into RoutePlan order and preserves
-all 38 vertices. Four dated, checksummed MLIT/operator sources resolve the
-bounded corridor and facility movements. Both topology and layout remain
-`OFFICIAL_CHECKED`: the source geometry has no carriageway, ramp, or
-legal-successor identity, operator diagrams are not distributable Kaido layout
-assets, and production-layout, field, and realtime reviews remain open. KR-D21
-executes the requirement that this candidate fail release with only the two
-unreleased-evidence issues.
+Debug builds expose labeled replay using the deterministic 15 m/s
+trace with at most 30 meters between samples and an explicit 20x wall-clock
+multiplier; a Release build has no replay entry. `WholeShutoPlanningLocationController` owns a when-in-use foreground
+Core Location lifecycle only for the planning origin. It stops updating once a
+fix is within 100 m, or 12 seconds after it starts, and restarts on foreground
+return or an explicit current-location request. An admitted live drive
+starts its separate When In Use session in the foreground and keeps it active
+through screen lock and temporary app switching. It
+cannot create a live navigation session from the candidate graph alone. The
+live enrollment seam accepts only one `KaidoLiveJourneyAdmission` whose complete
+selected `RoutePlan` equals one foreground-authorized `KaidoProductRelease`.
+MapKit surface legs remain bounded presentation inputs around its expressway-only
+`JourneyPlan`. It then
+constructs `KaidoProductNavigationRuntime`, `ShutoLiveDriveSession`, both
+boundary adapters, and the observation adapter before attaching the shared
+serial navigation location controller. Device fixes reject invalid, stale,
+future-dated, independently ambiguous, and distributed-build simulated input.
+Between the entry and exit boundaries the session admits a fix — raw HIGH, or
+MEDIUM when every candidate is a nearby ordered occurrence of the active
+RoutePlan — only while no reachable off-plan road lies within twice the
+fix's accuracy allowance of the matched edge. A reachable road is a branch
+leaving the plan at or after the last occurrence where the car was matched
+clear of every such branch; a ramp merging into the plan or a stacked road
+the car never left the plan for is geometry, not a place it can be.
+The matcher weighs only the passes of a repeated road the car can be on: from
+twelve occurrences behind admitted progress to the farthest occurrence it can
+have reached since, under the session's 40 m/s-plus-100 m reach rule. A road
+whose every pass lies outside that window is matched as an off-plan road. It
+competes, and counts as a road the car can drive onto, only where the car can
+leave the plan for it within 3 km of an occurrence in the window — the lap a
+loop already drove after a missed exit, or the road a passed-by PA stop leaves
+for the next lap — never a road beside the plan that only another lap leads
+to, and the next stretch of it is no rival to it. Matched off the plan, such
+a road is still that later pass: joining the plan there from it costs the
+matcher the same skip from where the car was last on the plan as a jump
+along the plan would, so a later pass beside the car — the Ohashi spiral
+above the C2 approach — does not become the car's place once the window
+grows to include it. From the occurrence the
+plan leaves at its final exit, the road it leaves there — on a loop, the lap
+it began on — runs beside the exit ramp: it holds back only the final
+occurrence, so the progress of that occurrence and of the ramp is admitted
+while completion still waits for the car to be clear of that road, which
+stays one the car can drive onto until then. The route end weighs only roads
+the plan leads to from twelve occurrences behind admitted progress on: the
+other carriageway of a radial the drive came in on, and its exit at the same
+interchange, are roads the car can no longer be on, so neither shortens the
+exit's coverage nor stands between a fix and the planned exit. Once the
+matcher has placed the car on an off-plan road it could have left the plan
+for, that road keeps competing with any match on the plan it does not lead to
+within the 40 m/s-plus-100 m reach since that placement, for up to 30 s and
+while a road it leads to stays near the fix: a match beside a branch the car
+took is a jump between roads, not the car rejoining the plan.
+`NavigationSessionUpdate.admittedConfidence` carries that decision, and
+presentation reads it, never the raw matcher value. The seam cannot mint
+`EntryTransitionAdmissionContext`,
+`SurfaceEgressAdmissionContext`, or an `isReleased` surface option from an asset
+hash or a MapKit response. Two consecutive accepted off-route observations may
+replace only the active MapKit surface leg from the current coordinate; a
+15-second cooldown prevents request churn, and the exact Shuto plan is never
+recomputed. No reroute is requested while the entry adapter's matcher places
+the access fix on a corridor road: the car has left the ordinary-road leg
+for the expressway. Every access fix also goes to the release-bound entry
+admission, whose route-head test decides entry wherever the provider's leg
+happens to end; within 60 m of that end the drive shows the entrance
+transition, and two consecutive fixes off every corridor road beyond 80 m of
+it return the drive to the access leg. Presentation waits for that same second observation: one fix off
+the line leaves the position available and the current step on screen, because
+a single sideways fix beside a tower is a mismeasurement, not a lost route.
+Once the second observation confirms it, presentation reports that the drive is
+waiting to join the route; it does not relabel a valid fix as weak
+positioning. On the surface legs horizontal accuracy only widens the
+on-route corridor and never marks weak positioning, and a rejected ramp
+admission inside the approach zone leaves the surface position available. The
+spoken position-lost notice belongs to a stale fix alone, at most once per
+60 seconds, so a flapping signal stays silent. Planning location and replay
+never run in the background; only the explicitly user-started live session does. No current path
+supplies tunnel
+dead-reckoning authority. The live adapter drives the actor's tunnel entry/exit
+and multi-observation reacquisition state. Near a tagged tunnel or covered
+edge, the App may derive a bounded presentation estimate from the last HIGH
+route projection. The tunnel behavior section defines the permitted inputs,
+expiry, and limits. This estimate never mutates `NavigationSession`, occurrence
+identity, guidance emission, exit handoff, or completion.
 
-The next candidate introduces an ODbL-isolated, snapshot-bound directed data
-slice rather than promoting the MLIT centerline. The pinned Geofabrik Kanto
-2026-07-21 PBF yields a continuous 13-way one-way chain from the Yokohama Aoba
-toll-plaza split, through the K7 Northwest up carriageway, to the Yokohama
-Kohoku exit terminal. The topology also retains one immediate alternative at
-each operator-reviewed decision: continue onto K7 Yokohama North instead of the
-first exit branch, or continue to Daisan-Keihin instead of Yokohama Kohoku exit.
-The source-bound facility checks also retain the Aoba incoming/non-route split
-and all three motor-road successors at the Kohoku terminal. Two are named
-one-way `川向線` ways; OSM way `776884422` is an unnamed `tertiary` way
-without an explicit `oneway` tag. Yokohama's 2020 opening notice identifies
-the broader Kawamuki corridor as municipal Higashikatacho Route 342 and the
-temporary passage then used inside the land-readjustment area. A 2023 City
-Council resolution later recognizes Higashikatacho Routes 354 through 358
-inside the completed replotting area, but the area-level reference map does not
-uniquely map the target OSM way to one route. The online recognized-route map is
-dated 2026-07-03. A 2026-07-25 browser inspection selected the exact three
-source-adjacent features and displayed the southern feature corresponding to
-way `776884422` as `東方町第356号線`, while the two east-west successors displayed
-as `高速横浜環状北西線`. Yokohama states that online material is not proof and
-directs latest legal-record review to its counter, so this narrows the exact
-counter request without establishing the way's current legal-record identity,
-physical status, legal direction, or permitted exit movement. The derivative
-database preserves
-257 route and alternative nodes, complete selected-way tags, parent PBF and
-bounded-extract hashes, extraction bounds, OSM timestamp, and reconstruction
-tooling. Its 13 route occurrences, 15 topology
-edges, and 15 layout segments pass internal identity and successor validation.
-A separate deterministic audit compares the complete source adjacency at 14
-entry, route, divergence, and exit checkpoints. The pinned extract yields 19
-outgoing successors and no applicable turn-restriction relation. This proves
-source translation completeness, not road legality: the third surface way has
-an official historic identity but no current road-level direction or
-permitted-movement review. The coordinate-free field-review validator requires
-four current, lawfully passenger-collected, hash-bound checkpoints, an
-independent reviewer, an exact privacy allowlist, and no more than 31 days of
-validity. It refuses completed in-repository manifests outside ignored
-`research/`, exposes no raw media or location in its report, and still grants
-no Route Atlas release authority.
-The separate exact road-register validator accepts only a current map-66 record
-obtained at the City of Yokohama Road Survey Division counter. It requires a
-hash-bound private record, explicit comparison of all three exit-terminal OSM
-successors, selection of exact way `776884422`, independent review, and a
-coordinate-free report. Online map inspection, map 67, historic corridor
-identity, raw copied geometry, and a nonexact mapping cannot satisfy it.
-The dated readiness package binds exact topology and layout release-review
-records. Schema 2.0 scopes the first candidate to the exact
-Yokohama Kohoku exit handoff: the terminal expressway occurrence is retained,
-all three ordinary-road successors are excluded, and no `SURFACE_EGRESS` is
-released. The current road-register and field findings remain separate future-
-scope gates for any later surface-egress expansion; they are neither required
-nor treated as satisfied for this exit-only topology review. A layout approval
-depends on the current topology approval and must use a different reviewer.
-Each approval is valid for at most 31 days. Evidence state and review approval
-are conjunctive: changing a candidate to `RELEASED` without the matching
-current approval cannot satisfy the readiness gate. The generated candidate
-continues to carry two `CANDIDATE` states so deterministic rebuilds and
-KR-D22/KR-D23 remain negative controls. On 2026-07-27, different independent
-reviewers approved the exact exit-only topology and layout. A deterministic
-input builder projects immutable candidate content into a draft and derives a
-separate authoring configuration whose two `RELEASED` evidence dates match
-those approvals. The resulting schema-1.0 Route Atlas artifact passes
-`kaido-atlas validate-release`. It still grants no navigation, realtime, or
-surface-egress authority.
+`ShutoJunctionGuidanceCompiler` compiles against the released catalog
+(`ShutoJunctionMovementCatalog.released`) of 165 snapshot- and
+source-hash-bound movement definitions. They bind 163 of the 165 inventoried
+available mainline movements — all but the two 本牧JCT movements above — and
+admit an exact plan only when its entire decision sequence is covered.
+Admission still requires
+the exact adjacent edges, shared JCT node, route direction, occurrence order,
+and operator-detail hash. The App may render and speak only the reviewed branch
+or continuation, Japanese sign target, and route shields. Lane indices remain
+`NOT_RELEASED`; insufficient approach-specific evidence keeps the other
+transitions silent.
 
-The first Kaido-owned K7 schematic candidate replaces raw source geometry only
-in the layout definition. It covers the same 15 topology edges, preserves both
-expressway divergences and all 13 occurrence bindings, and carries a separate
-Apache-2.0 layout source record. The renderer visibly terminates at
-`osm.node.7473451738`; none of the three adjacent surface ways is present in
-the layout. KR-D24 proves that the candidate artifact has no structural release
-issue beyond the two intentional candidate evidence states. The subsequent
-independent layout approval and final authoring artifact release only this
-renderer-neutral exit-handoff Atlas; they do not grant surface-movement or
-navigation authority.
+## Surface provider identity
 
-The local environment observed on 2026-07-22 is Xcode 26.3 with Swift 6.2.4.
-That is a development fact, not yet the minimum deployment target.
+Geometry alone cannot distinguish stacked roads. A candidate needs a unique
+translation onto the bound graph before it can contribute path evidence.
+
+The provider-neutral contract now accepts optional `selected_path_evidence`
+only after a provider's complete path has been translated to exact Kaido
+directed edge IDs and bound to the same network snapshot. The Swift inspector
+then requires the evidence's provider dataset ID to match graph provenance and
+checks path continuity, geometry, terminal anchor, expressway edges, and toll
+domains. MapKit leaves the field absent.
+
+The Swift `OSMSelectedPathTranslator` implements the exact translation. A
+private shared-snapshot Valhalla 3.8.2 build and Kaido graph were produced from
+one pinned Kanto source with the same explicit dataset ID. A later rebuild uses
+the complete, same-day Japan PBF for administrative polygons while retaining the
+bounded Kanto road input. Valhalla reports `has_admins=true`,
+`has_timezones=true`, Tokyo as country `JP` / state `13`, and
+`drive_on_right=false`. The three Shinjuku origins each passed three repeated
+hard-gate runs after this rebuild: the translated paths contain one, eight, and
+84 Kaido edges for same-side, cross-direction, and nearest-incompatible origins.
+This proves the bounded path-identity and Japanese admin context contracts,
+including the stacked Route 20/Route 4 case. It does not release the entrance or
+approve production operations.
+
+`SurfaceRoutingBuildManifest` records the engine image digest, provider dataset
+ID, source and artifact checksums, admin/time-zone capabilities, the selected
+path identity protocol, and checksummed admin observations. Structural validation binds
+the manifest to Kaido graph provenance. The stricter release profile additionally
+requires every mandatory source/artifact role, a Tokyo left-driving observation,
+and zero release blockers. The private build intentionally remains `LAB_ONLY` because its
+road coverage is bounded and operational, distribution, sign, lane, and field
+review are incomplete.
+
+The independent OSRM baseline uses a deliberately weaker but still exact
+identity contract. The adapter requests `annotations=nodes`, a full GeoJSON
+shape, steps, one route, and the reviewed destination bearing. Its build must set
+`osrm-extract --data_version` to the manifest/graph dataset ID; a missing or
+different response `data_version` fails closed. `OSMNodePathTranslator` maps
+every consecutive OSM node pair to exactly one Kaido directed edge and rejects
+parallel-pair ambiguity rather than guessing an OSM way. The inspector then
+binds the returned geometry to that complete edge sequence and applies the same
+terminal, early-expressway, and toll gates.
+
+The independent GraphHopper 11.0 baseline uses a different exact identity
+protocol rather than pretending it retains a complete OSM node path. The build
+disables route-point simplification at import and request time and exposes
+directional `edge_key`, `osm_way_id`, and `country` path details. Every detail
+array must exactly partition all route point-pairs. `OSMWayPointPathTranslator`
+then requires the complete path to resolve to exactly one same-way, continuous
+Kaido directed-edge sequence from the same dataset. Short rounded point pairs
+may have more than one local candidate only when whole-path continuity collapses
+them to the same unique sequence. Provider edge keys are provider-local and
+never become Kaido IDs. Missing points, gaps, unresolved parallel ambiguity,
+changed way identity, disconnected edges, and repeated edges fail closed.
+
+Valhalla route narration is provider prose, not product guidance. The adapter
+requests only an explicitly supported Japanese or English locale and currently
+returns the primary route candidate. Chinese guidance, actual Japanese sign
+text, route shields, transliteration, lane semantics, and all three product
+locales remain structured `GuidanceFrame` data owned and versioned by Kaido.
 
 ## UI and rendering direction
 
